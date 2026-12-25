@@ -40,6 +40,7 @@ import {
     parseCharacterStateResponse,
     type CharacterCandidate,
     type CharacterGenerationResult,
+    type CharacterStateParseResult,
 } from './characterAi';
 import { buildEnrichmentPrompt, parseEnrichmentResponse } from './prompt';
 import { applyCurrentPreset } from './preset';
@@ -58,6 +59,12 @@ import {
 } from './download';
 
 export type NovelSpiceTone = 'info' | 'success' | 'error';
+
+export interface CharacterStateGenerationResult extends CharacterStateParseResult {
+    previousStateId: string | null;
+    previousChapterId: string | null;
+    materialChars: number;
+}
 
 export interface EnrichmentDialogTarget {
     chapterId: string;
@@ -185,6 +192,7 @@ export interface NovelSpiceFeatureController extends CreatorFeatureController {
     closeCharacterManager(): void;
     identifyCharactersFromChapter(chapterId: string): Promise<CharacterCandidate[]>;
     generateCharacterProfile(chapterId: string, name: string, aliases: string[]): Promise<CharacterGenerationResult>;
+    generateCharacterStateForChapter(characterId: string, chapterId: string): Promise<CharacterStateGenerationResult>;
     saveCharacter(character: NovelCharacter): Promise<boolean>;
     deleteCharacter(characterId: string): Promise<boolean>;
     saveCharacterState(characterId: string, state: CharacterState): Promise<boolean>;
@@ -1401,6 +1409,47 @@ export function createNovelSpiceController(context: CreatorRuntimeContext): Nove
                 name: targetName,
                 aliases: targetAliases,
             });
+        },
+
+        async generateCharacterStateForChapter(characterId, chapterId) {
+            const novel = state.activeNovel;
+            if (!novel) {
+                throw new Error('请先打开一本小说。');
+            }
+            const character = novel.characters.find((entry) => entry.id === characterId);
+            if (!character) {
+                throw new Error('没有找到这个角色。');
+            }
+            const chapter = novel.chapters.find((entry) => entry.id === chapterId);
+            if (!chapter) {
+                throw new Error('没有找到这个章节。');
+            }
+            if (state.busyLabel || state.dialog?.isGenerating || state.dialog?.characterBusyId) {
+                throw new Error('当前有操作正在进行，请稍后再试。');
+            }
+
+            const info = findLatestCharacterStateInfo(character, novel, chapterId);
+            const request = buildCharacterStatePrompt({
+                book: novel,
+                character,
+                previousState: info.latest,
+                currentChapterId: chapterId,
+                currentAnchor: chapter.text.length,
+                maxContextChars: state.settings.characterStateContextChars,
+                systemPrompt: state.settings.characterStateSystemPrompt,
+                scope: 'chapter',
+            });
+            const raw = await context.host.generateText({
+                systemPrompt: request.systemPrompt,
+                prompt: request.prompt,
+            });
+            const parsed = parseCharacterStateResponse(raw, request.previousStateData);
+            return {
+                ...parsed,
+                previousStateId: info.latest?.id ?? null,
+                previousChapterId: info.latest?.chapterId ?? null,
+                materialChars: request.materialChars,
+            };
         },
 
         openCharacterManager() {

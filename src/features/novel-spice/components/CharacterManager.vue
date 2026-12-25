@@ -190,10 +190,16 @@ function backToList(): void {
 
 function leaveStateEditor(): void {
     clearMessages();
+    clearStateAiMessages();
     view.value = 'character';
     stateDraft.value = null;
     stateBaseline.value = '';
     stateIsNew.value = false;
+}
+
+function clearStateAiMessages(): void {
+    aiError.value = '';
+    aiMessage.value = '';
 }
 
 function applyPendingDiscard(): void {
@@ -331,6 +337,12 @@ async function selectCandidate(candidate: CharacterCandidate): Promise<void> {
     await generateProfileFor(candidate.name);
 }
 
+watch(() => stateDraft.value?.chapterId, () => {
+    if (view.value === 'state') {
+        clearStateAiMessages();
+    }
+});
+
 watch(aiChapterId, () => {
     candidates.value = [];
     pendingInitialState.value = null;
@@ -455,6 +467,7 @@ function addState(): void {
     };
     stateBaseline.value = JSON.stringify(stateDraft.value);
     stateIsNew.value = true;
+    clearStateAiMessages();
     view.value = 'state';
 }
 
@@ -467,7 +480,64 @@ function editState(state: CharacterState): void {
     stateDraft.value = buildStateForm(state);
     stateBaseline.value = JSON.stringify(stateDraft.value);
     stateIsNew.value = false;
+    clearStateAiMessages();
     view.value = 'state';
+}
+
+async function generateStateWithAi(): Promise<void> {
+    const draft = stateDraft.value;
+    const characterId = currentCharacterId.value;
+    if (!draft || !characterId || busy.value || !stateIsNew.value) {
+        return;
+    }
+    if (!draft.chapterId) {
+        aiError.value = '请先选择状态所属章节。';
+        return;
+    }
+    const targetChapterId = draft.chapterId;
+    const targetChapterIndex = (novel.value?.chapters ?? []).findIndex((chapter) => chapter.id === targetChapterId);
+    aiBusy.value = true;
+    aiError.value = '';
+    aiMessage.value = '';
+    try {
+        const result = await props.controller.generateCharacterStateForChapter(characterId, targetChapterId);
+        if (view.value !== 'state' || stateDraft.value !== draft || draft.chapterId !== targetChapterId) {
+            return;
+        }
+        if (!result.needNewState) {
+            aiMessage.value = result.reason
+                ? `AI 判断截至所选章节末尾无需新增状态：${result.reason}`
+                : 'AI 判断截至所选章节末尾无需新增状态。';
+            return;
+        }
+        const nextData = emptyStateData();
+        let changedCount = 0;
+        for (const key of CHARACTER_STATE_FIELD_KEYS) {
+            const value = result.overrides[key];
+            if (typeof value === 'string' && value.trim()) {
+                nextData[key] = value;
+                changedCount += 1;
+            }
+        }
+        draft.data = nextData;
+        draft.note = result.reason.trim() || draft.note;
+        draft.source = 'ai';
+        const previousLabel = (() => {
+            if (!result.previousChapterId || !novel.value) {
+                return '角色基础档案';
+            }
+            const index = novel.value.chapters.findIndex((chapter) => chapter.id === result.previousChapterId);
+            return index >= 0 ? `第 ${index + 1} 章的状态` : '上一状态';
+        })();
+        const targetLabel = targetChapterIndex >= 0 ? `第 ${targetChapterIndex + 1} 章` : '所选章节';
+        aiMessage.value = `AI 已根据${previousLabel}到${targetLabel}末尾的相关原文生成状态（${changedCount} 个字段），可修改后保存。`;
+    } catch (caught) {
+        if (view.value === 'state' && stateDraft.value === draft) {
+            aiError.value = readErrorMessage(caught);
+        }
+    } finally {
+        aiBusy.value = false;
+    }
 }
 
 async function saveState(): Promise<void> {
@@ -796,7 +866,7 @@ function stateNoteLabel(state: CharacterState): string {
       <template v-else-if="view === 'state' && stateDraft">
         <header class="ns-modal-head">
           <div class="ns-cm-title-row">
-            <button class="ns-modal-close ns-cm-back" aria-label="返回角色" @click="requestBack">←</button>
+            <button class="ns-modal-close ns-cm-back" aria-label="返回角色" :disabled="busy" @click="requestBack">←</button>
             <div>
               <h3>{{ stateIsNew ? '添加角色状态' : '编辑角色状态' }}</h3>
               <p class="ns-modal-sub">{{ currentCharacter?.name }} · {{ stateDraft.source === 'ai' ? 'AI 建立' : '手动建立' }}</p>
@@ -815,6 +885,29 @@ function stateNoteLabel(state: CharacterState): string {
               </option>
             </select>
           </label>
+
+          <section v-if="stateIsNew" class="ns-cm-ai">
+            <div class="ns-cm-ai-head">
+              <h4>AI 生成状态</h4>
+            </div>
+            <p class="ns-cm-hint">
+              会读取上一状态所在章节到所选章节末尾之间的相关原文，自动填写下方发生变化的状态字段。
+              生成结果会覆盖当前已填写内容，可继续修改后再保存。
+            </p>
+            <div class="ns-cm-ai-actions">
+              <button
+                class="ns-btn ns-btn--small ns-btn--primary"
+                :disabled="busy || !stateDraft.chapterId"
+                @click="generateStateWithAi"
+              >
+                {{ aiBusy ? 'AI 正在生成状态…' : 'AI 自动生成状态' }}
+              </button>
+            </div>
+            <p v-if="aiBusy" class="ns-cm-ai-busy">AI 正在读取相关章节并整理状态，请稍候…</p>
+            <p v-if="aiError" class="ns-error">{{ aiError }}</p>
+            <p v-if="aiMessage" class="ns-cm-hint">{{ aiMessage }}</p>
+          </section>
+
           <label class="ns-cm-field">
             <span class="ns-label">说明 / 判断依据（可选）</span>
             <textarea

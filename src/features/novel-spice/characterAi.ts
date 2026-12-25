@@ -19,7 +19,7 @@ import {
     type NovelCharacter,
 } from './characters';
 
-export const DEFAULT_CHARACTER_STATE_SYSTEM_PROMPT = `你是小说角色状态整理助手。请根据角色基础档案、上一状态（含所在章节）以及从上一状态到当前加料位置之间的原文，判断截至当前加料位置，该角色是否需要新增一条状态记录。
+export const DEFAULT_CHARACTER_STATE_SYSTEM_PROMPT = `你是小说角色状态整理助手。请根据角色基础档案、上一状态（含所在章节）以及从上一状态到目标位置（加料位置或所选章节末尾，以用户消息中的目标位置为准）之间的原文，判断截至该目标位置，该角色是否需要新增一条状态记录。
 
 只输出一个 JSON 对象，格式二选一：
 无需新建：{"needNewState": false, "reason": "简短原因"}
@@ -30,7 +30,7 @@ export const DEFAULT_CHARACTER_STATE_SYSTEM_PROMPT = `你是小说角色状态�
 2. 只返回相对上一状态发生变化的字段；没有变化的字段不要返回。每个字段填写变化后的完整描述，要能脱离上下文直接读懂。
 3. state 只能使用这些字段：status（处境/健康）、location（位置）、identity（身份）、appearance（外貌/体征）、outfit（衣着）、personality（性格）、abilities（能力）、knowledge（已知信息）、goal（当前目标）、relations（与重要人物的关系）、notes（其他重要事项）。
 4. 外貌、衣着、身份、性格、能力等都可能变化（受伤、换装、伪装、变身、成长等）；有变化就记录。
-5. 只参考当前加料位置之前的原文，不要利用之后的情节，也不要在状态中提前写后续发展。
+5. 只参考目标位置之前的原文，不要利用之后的情节，也不要在状态中提前写后续发展。
 6. 没有上一状态时，根据已有的原文建立初始状态；若原文确实没有任何可用信息，返回 {"needNewState": false, "reason": "原文不足"}。
 7. 不要输出 Markdown 代码块、解释、思考过程或任何 JSON 以外的文字。`;
 
@@ -42,7 +42,14 @@ export interface CharacterStatePromptOptions {
     currentAnchor: number;
     maxContextChars: number;
     systemPrompt?: string;
+    /**
+     * enrichment：为加料弹窗内的加料位置生成状态（默认）。
+     * chapter：为角色库“添加状态”生成截至所选章节末尾的状态。
+     */
+    scope?: CharacterStateScope;
 }
+
+export type CharacterStateScope = 'enrichment' | 'chapter';
 
 export interface CharacterStatePrompt {
     systemPrompt: string;
@@ -288,17 +295,21 @@ function renderBaseProfile(character: NovelCharacter): string {
 
 export function buildCharacterStatePrompt(options: CharacterStatePromptOptions): CharacterStatePrompt {
     const { book, character, previousState } = options;
+    const isChapterScope = options.scope === 'chapter';
     const previousStateData = previousState
         ? resolveCharacterStateData(character, book, { stateId: previousState.id })
         : getCharacterBaseStateData(character);
-    const material = buildCharacterStateMaterial(options);
     const currentIndex = getChapterIndexById(book, options.currentChapterId);
     const currentChapter = currentIndex >= 0 ? book.chapters[currentIndex] : null;
+    const currentAnchor = isChapterScope && currentChapter
+        ? currentChapter.text.length
+        : clampAnchor(options.currentAnchor, currentChapter?.text.length ?? 0);
+    const material = buildCharacterStateMaterial({ ...options, currentAnchor });
     const currentLabel = currentChapter && currentIndex >= 0
         ? `第 ${currentIndex + 1} 章《${currentChapter.title}》`
         : '未知章节';
     const anchorPercent = currentChapter
-        ? Math.round(clampAnchor(options.currentAnchor, currentChapter.text.length) / Math.max(1, currentChapter.text.length) * 100)
+        ? Math.round(currentAnchor / Math.max(1, currentChapter.text.length) * 100)
         : 0;
     const aliasText = character.aliases.length > 0 ? `（别名：${character.aliases.join('、')}）` : '';
 
@@ -315,9 +326,16 @@ export function buildCharacterStatePrompt(options: CharacterStatePromptOptions):
         sections.push('【上一状态】\n无历史状态。请根据角色基础档案和下方原文，建立当前章节的初始状态。');
     }
 
-    sections.push(`【当前章节与位置】\n${currentLabel}，加料位置约在章节原文的 ${anchorPercent}% 处（只可参考该位置之前的原文）。`);
-    sections.push(`【从上一状态到当前加料位置之间的相关原文】\n${material || '（没有可参考的区间原文）'}`);
-    sections.push('请判断截至当前加料位置，该角色是否需要建立新状态；只返回 JSON。');
+    sections.push(isChapterScope
+        ? `【当前章节与位置】\n${currentLabel}，目标位置为所选章节末尾（只可参考该章节及之前的原文）。`
+        : `【当前章节与位置】\n${currentLabel}，加料位置约在章节原文的 ${anchorPercent}% 处（只可参考该位置之前的原文）。`);
+    sections.push(`【从上一状态到${isChapterScope ? '所选章节末尾' : '当前加料位置'}之间的相关原文】\n${material || '（没有可参考的区间原文）'}`);
+    if (isChapterScope) {
+        sections.push('【说明】\n本次是角色库的「添加状态」，目标位置是所选章节末尾；若系统提示词提到加料位置，按所选章节末尾理解。');
+    }
+    sections.push(isChapterScope
+        ? '请判断截至所选章节末尾，该角色是否需要新增一条状态记录；只返回 JSON。'
+        : '请判断截至当前加料位置，该角色是否需要建立新状态；只返回 JSON。');
 
     return {
         systemPrompt: options.systemPrompt?.trim() || DEFAULT_CHARACTER_STATE_SYSTEM_PROMPT,
