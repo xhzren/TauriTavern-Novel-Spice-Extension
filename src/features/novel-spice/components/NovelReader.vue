@@ -273,6 +273,9 @@ function selectionPreview(text: string): string {
           <button class="ns-btn ns-btn--small" @click="closeBook">← 书架</button>
           <div class="ns-reader-book" :title="novel.title">{{ novel.title }}</div>
           <div class="ns-reader-top-actions">
+            <button class="ns-btn ns-btn--small" @click="controller.openCharacterManager()">
+              角色{{ novel.characters.length > 0 ? ` (${novel.characters.length})` : '' }}
+            </button>
             <button class="ns-btn ns-btn--small" @click="controller.exportNovel(novel.id)">导出</button>
             <button class="ns-btn ns-btn--small" @click="controller.openSettings()">设置</button>
           </div>

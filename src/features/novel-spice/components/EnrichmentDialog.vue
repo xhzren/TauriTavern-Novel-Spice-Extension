@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import type { NovelSpiceFeatureController } from '../controller';
+import CharacterStateSetup from './CharacterStateSetup.vue';
 
 const props = defineProps<{ controller: NovelSpiceFeatureController }>();
 
@@ -14,6 +15,22 @@ const chapterTitle = computed(() => {
 const isEditing = computed(() => Boolean(dialog.value.target.insertionId));
 const showDraftSection = computed(() => Boolean(dialog.value.draft || dialog.value.manual));
 const isDirty = computed(() => dialog.value.draft !== dialog.value.originalDraft);
+const isBusy = computed(() => dialog.value.isGenerating || Boolean(dialog.value.characterBusyId));
+const characterPlan = computed(() => dialog.value.characterPlan ?? []);
+const pendingCharacterCount = computed(() => characterPlan.value.filter((item) => item.needsDecision).length);
+const hasCharacterLibrary = computed(() => (props.controller.state.activeNovel?.characters.length ?? 0) > 0);
+const characterSummary = computed(() => characterPlan.value.map((item) => {
+    if (item.use === 'skip') {
+        return `${item.characterName}（不注入）`;
+    }
+    if (item.use === 'profile') {
+        return `${item.characterName}（基础档案）`;
+    }
+    if (item.needsDecision) {
+        return `${item.characterName}（待确认）`;
+    }
+    return `${item.characterName}（${item.autoSelected ? '自动' : '已选'}）`;
+}).join('、'));
 
 const closeConfirm = ref(false);
 const deleteConfirm = ref(false);
@@ -28,7 +45,7 @@ const chips = [
 ];
 
 function requestClose() {
-    if (dialog.value.isGenerating) {
+    if (isBusy.value) {
         return;
     }
     if (isDirty.value) {
@@ -79,7 +96,7 @@ async function removeInsertion() {
         <button
           class="ns-modal-close"
           aria-label="关闭"
-          :disabled="dialog.isGenerating"
+          :disabled="isBusy"
           @click="requestClose"
         >
           ✕
@@ -113,6 +130,26 @@ async function removeInsertion() {
           </details>
         </section>
 
+        <section v-if="hasCharacterLibrary" class="ns-character-strip">
+          <div class="ns-character-strip-head">
+            <span class="ns-label">角色参考</span>
+            <button
+              class="ns-btn ns-btn--small"
+              :disabled="isBusy"
+              @click="controller.openCharacterSetup()"
+            >
+              设置
+            </button>
+          </div>
+          <p v-if="characterPlan.length === 0" class="ns-hint-line">
+            当前章节和加料要求里没有匹配到角色，可点「设置」手动添加。
+          </p>
+          <p v-else class="ns-character-summary">{{ characterSummary }}</p>
+          <p v-if="pendingCharacterCount > 0" class="ns-character-warning">
+            有 {{ pendingCharacterCount }} 个角色状态待确认，生成前需要先选择或建立状态。
+          </p>
+        </section>
+
         <section>
           <label class="ns-label" for="ns-instruction">加料要求</label>
           <textarea
@@ -121,14 +158,14 @@ async function removeInsertion() {
             class="ns-textarea"
             rows="3"
             placeholder="例如：在这里加入一段女主发现信件后的心理活动，语气克制，带一点不安。"
-            :disabled="dialog.isGenerating"
+            :disabled="isBusy"
           ></textarea>
           <div class="ns-chips">
             <button
               v-for="chip in chips"
               :key="chip"
               class="ns-chip"
-              :disabled="dialog.isGenerating"
+              :disabled="isBusy"
               @click="controller.appendInstruction(chip)"
             >
               {{ chip }}
@@ -142,7 +179,7 @@ async function removeInsertion() {
         <section v-if="!showDraftSection" class="ns-generate-block">
           <button
             class="ns-btn ns-btn--primary ns-btn--wide"
-            :disabled="dialog.isGenerating"
+            :disabled="isBusy"
             @click="generateFresh"
           >
             {{ dialog.isGenerating ? 'AI 正在写…' : '调用酒馆 AI 生成加料' }}
@@ -152,7 +189,7 @@ async function removeInsertion() {
           </p>
           <button
             class="ns-manual-link"
-            :disabled="dialog.isGenerating"
+            :disabled="isBusy"
             @click="controller.startManualDraft()"
           >
             不调用 AI，直接手动填写
@@ -170,7 +207,7 @@ async function removeInsertion() {
             class="ns-textarea ns-draft-textarea"
             rows="8"
             placeholder="直接在这里写要插入的正文…"
-            :disabled="dialog.isGenerating"
+            :disabled="isBusy"
           ></textarea>
 
           <div class="ns-feedback">
@@ -181,24 +218,24 @@ async function removeInsertion() {
               class="ns-textarea"
               rows="2"
               placeholder="例如：再克制一点，少用形容词；或：把对话写得更口语化"
-              :disabled="dialog.isGenerating"
+              :disabled="isBusy"
             ></textarea>
           </div>
 
           <div class="ns-draft-actions">
             <button
               class="ns-btn ns-btn--primary"
-              :disabled="dialog.isGenerating || !dialog.draft.trim()"
+              :disabled="isBusy || !dialog.draft.trim()"
               @click="optimize"
             >
               {{ dialog.isGenerating ? 'AI 优化中…' : '让 AI 继续优化' }}
             </button>
-            <button class="ns-btn" :disabled="dialog.isGenerating" @click="generateFresh">
+            <button class="ns-btn" :disabled="isBusy" @click="generateFresh">
               重新生成
             </button>
             <button
               class="ns-btn"
-              :disabled="dialog.isGenerating || dialog.draftHistory.length === 0"
+              :disabled="isBusy || dialog.draftHistory.length === 0"
               @click="controller.undoDraft()"
             >
               撤销上一步
@@ -216,21 +253,26 @@ async function removeInsertion() {
         <button
           v-if="isEditing"
           class="ns-btn ns-btn--danger"
-          :disabled="dialog.isGenerating"
+          :disabled="isBusy"
           @click="removeInsertion"
         >
           {{ deleteConfirm ? '再点一次确认删除' : '删除这条加料' }}
         </button>
         <span class="ns-spacer"></span>
-        <button class="ns-btn" :disabled="dialog.isGenerating" @click="requestClose">取消</button>
+        <button class="ns-btn" :disabled="isBusy" @click="requestClose">取消</button>
         <button
           class="ns-btn ns-btn--primary"
-          :disabled="dialog.isGenerating || !dialog.draft.trim()"
+          :disabled="isBusy || !dialog.draft.trim()"
           @click="saveDraft"
         >
           {{ isEditing ? '保存修改' : '插入到这里' }}
         </button>
       </footer>
+
+      <CharacterStateSetup
+        v-if="dialog.characterSetupOpen"
+        :controller="controller"
+      />
 
       <div v-if="closeConfirm" class="ns-subconfirm">
         <div class="ns-subconfirm-card">
@@ -427,6 +469,42 @@ async function removeInsertion() {
 @keyframes ns-pulse {
   0%, 100% { opacity: 0.55; }
   50% { opacity: 1; }
+}
+
+.ns-character-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--ttce-border);
+  background: var(--ttce-bg-2);
+}
+
+.ns-character-strip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ns-character-strip-head .ns-label {
+  margin-bottom: 0;
+}
+
+.ns-character-summary {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ttce-text);
+  word-break: break-word;
+}
+
+.ns-character-warning {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ttce-accent-amber-soft-text);
 }
 
 .ns-subconfirm {

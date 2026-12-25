@@ -12,7 +12,8 @@ export const DEFAULT_SYSTEM_PROMPT = `你是一位资深的中文小说编辑兼
 3. 内容要与插入点前后的文字自然衔接，不违反既有剧情设定；除非用户要求，不要引入突兀的大转折。
 4. 若提供了“当前草稿”，请在保留其可取之处的基础上按要求继续优化，而不是另起炉灶。
 5. 若提供了“作者关注的原文片段”，要有针对性地围绕它来写。
-6. 可适当使用细节、动作、对话、心理和环境描写，但不要空泛堆砌形容词。`;
+6. 可适当使用细节、动作、对话、心理和环境描写，但不要空泛堆砌形容词。
+7. 若提供了“角色参考”，严格保持角色的身份、性格、说话方式、能力和当前状态一致；不要让角色知道其尚未获知的信息，也不要凭空改动设定。`;
 
 export interface EnrichmentPromptOptions {
     novel: NovelBook;
@@ -27,6 +28,8 @@ export interface EnrichmentPromptOptions {
     contextBefore: number;
     contextAfter: number;
     systemPrompt?: string;
+    /** 已格式化好的角色参考块；为空则不注入角色信息。 */
+    characterReference?: string;
 }
 
 export interface EnrichmentPrompt {
@@ -52,6 +55,11 @@ export function buildEnrichmentPrompt(options: EnrichmentPromptOptions): Enrichm
     const selectedText = options.selectedText?.trim();
     if (selectedText) {
         sections.push(`【作者关注的原文片段】\n${selectedText}`);
+    }
+
+    const characterReference = options.characterReference?.trim();
+    if (characterReference) {
+        sections.push(`【角色参考（来自角色库，请保持设定与状态一致）】\n${characterReference}`);
     }
 
     sections.push(`【加料要求】\n${options.instruction.trim() || '请根据上下文，在此处自然地补写一段内容。'}`);

@@ -14,7 +14,7 @@ const busy = computed(() => Boolean(props.controller.state.busyLabel));
       <header class="ns-modal-head">
         <div>
           <h3>加料设置</h3>
-          <p class="ns-modal-sub">上下文长度、当前预设、回复长度与系统提示词</p>
+          <p class="ns-modal-sub">上下文长度、当前预设、角色状态与提示词</p>
         </div>
         <button class="ns-modal-close" aria-label="关闭" @click="controller.cancelSettings()">✕</button>
       </header>
@@ -46,6 +46,46 @@ const busy = computed(() => Boolean(props.controller.state.busyLabel));
           <input v-model="draft.applyCurrentPreset" type="checkbox">
           <span>调用 AI 时自动套用酒馆当前预设（聊天补全的提示词条目、文本补全的系统提示词）</span>
         </label>
+
+        <section class="ns-settings-section">
+          <h4>角色状态</h4>
+          <div class="ns-field-grid">
+            <label class="ns-field">
+              <span class="ns-label">自动使用状态的最大章节间隔</span>
+              <input
+                v-model.number="draft.characterStateMaxGap"
+                class="ns-input"
+                type="number"
+                min="0"
+                max="999"
+                step="1"
+              >
+              <span class="ns-hint">最近状态与当前章节相差不超过这么多章时自动使用</span>
+            </label>
+            <label class="ns-field">
+              <span class="ns-label">建立状态时发送的原文上限（字）</span>
+              <input
+                v-model.number="draft.characterStateContextChars"
+                class="ns-input"
+                type="number"
+                min="2000"
+                max="60000"
+                step="1000"
+              >
+              <span class="ns-hint">超出时只节选与角色相关的段落和当前章节前半段</span>
+            </label>
+          </div>
+          <label class="ns-field">
+            <span class="ns-label">角色状态提示词</span>
+            <textarea
+              v-model="draft.characterStateSystemPrompt"
+              class="ns-textarea"
+              rows="12"
+              spellcheck="false"
+            ></textarea>
+            <span class="ns-hint">只用于建立角色状态，不叠加酒馆聊天预设；清空保存后恢复默认。</span>
+          </label>
+        </section>
 
         <label class="ns-check-row">
           <input v-model="draft.markInsertionsOnExport" type="checkbox">
@@ -86,6 +126,20 @@ const busy = computed(() => Boolean(props.controller.state.busyLabel));
   display: flex;
   flex-direction: column;
   min-width: 0;
+}
+
+.ns-settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--ttce-border);
+}
+
+.ns-settings-section h4 {
+  margin: 0;
+  font-size: 14px;
+  color: var(--ttce-text);
 }
 
 .ns-field .ns-label {

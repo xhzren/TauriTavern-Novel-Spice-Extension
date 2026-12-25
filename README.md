@@ -18,7 +18,14 @@
   - 结果直接显示在可编辑文本框中，可以先手动修改，也可以写「优化方向」让 AI 继续优化 / 重新生成 / 撤销上一步；
   - 也可以不调用 AI，直接手动填写正文。
 - **原位插入**：确认后插入到打开弹窗时的锚点处；点已有的加料块可以再次编辑、优化或删除。原文永远不会被改写，删除加料即可恢复原样。
-- **本地保存**：小说、加料、设置都保存在 TauriTavern 扩展持久化存储（`api.extension.store`，位于酒馆数据目录 `_tauritavern/extension-store/novel-spice/`）。
+- **角色库与角色状态时间线**：
+  - 每本书有独立的角色库（阅读器顶部「角色」进入），可新建/编辑/删除角色，维护名称、别名、定位、身份、外貌、衣着、性格、说话方式、能力、动机、关系等基础档案；
+  - 每个角色有按章节排列的状态时间线，可手动添加/编辑/删除，也可让 AI 从当前章节之前的原文建立；
+  - 状态只保存相对上一状态发生变化的字段（稀疏覆盖），未填写字段继承上一状态或角色档案；因此外貌、衣着、身份、性格、能力等都可以随剧情变化，修改基础档案也会作用于未覆盖的章节；
+  - 加料弹窗会按当前上下文和加料要求自动匹配出场角色：最近状态距离当前章节不超过 10 章时直接使用；超过 10 章或尚无状态时，在「角色状态设置」里列出历史状态供选择，也可让 AI 基于当前章节建立新状态、仅用基础档案或不注入该角色；支持手动补充未匹配到的角色；
+  - 建立状态使用**单独的角色状态提示词**（设置里可改），发送上一状态及其章节，并节选上一状态到当前加料位置之间与该角色相关的原文（只取当前加料位置之前，避免剧透）；AI 返回 JSON 状态或判断无需新建状态，后者会自动选用最近状态并提示；
+  - 角色参考会随加料请求一起发给 AI（与当前预设、上下文一起），可随时在「角色状态设置」里改选。
+- **本地保存**：小说、加料、角色库（含状态时间线）、设置都保存在 TauriTavern 扩展持久化存储（`api.extension.store`，位于酒馆数据目录 `_tauritavern/extension-store/novel-spice/`）。
 - **阅读与加料记忆**：
   - 每本书记住最后浏览的章节、章节内滚动位置（顶部可见段落 + 滚动比例）；
   - 记住上次选择的加料位置（章节、插入点、是否为编辑已有加料）以及输入的加料要求、草稿、优化方向、撤销历史和手动模式；
@@ -27,7 +34,7 @@
 - **导入导出**：
   - 整本小说导出为 TXT（可选把加料用【加料开始】/【加料结束】标记）；
   - 插件数据导出为 JSON 备份（包含全部小说、加料、阅读记忆与设置），可再导入恢复；导入时同一本小说 ID 会覆盖，其余保留。
-- **设置**：上下文前文 / 后文长度、回复长度上限（tokens，0 为模型默认）、系统提示词、是否自动套用当前预设、导出时是否标记加料。悬浮球 / 日夜主题 / 自定义图标等外壳设置仍沿用模板能力。
+- **设置**：上下文前文 / 后文长度、回复长度上限（tokens，0 为模型默认）、系统提示词、是否自动套用当前预设、角色状态自动使用最大间隔、建立状态发送的原文上限、单独的角色状态提示词、导出时是否标记加料。悬浮球 / 日夜主题 / 自定义图标等外壳设置仍沿用模板能力。
 
 ## 环境要求
 
@@ -89,6 +96,20 @@ npm run test:logic  # 纯逻辑自测（章节解析、合并、存储、提示�
    - 「导入数据」：选择备份 JSON，确认后导入；
    - 「设置」：调整上下文长度、模型回复长度、系统提示词和导出标记。
 
+### 角色库与角色状态
+
+1. 在阅读器顶部点「角色」（显示当前书的角色数量），进入本书角色库。
+2. 新建角色，填写基础档案（名称必填）并保存；在角色编辑页下方可以查看「状态时间线」。
+3. 状态时间线默认由 AI 在加料时建立，也可以点「＋ 添加状态」手动添加：选择所属章节，填写变化后的字段；留空字段表示继承上一状态或档案。
+4. 回到阅读器，在要加料的位置点「＋加料」。弹窗里会出现「角色参考」摘要与「设置」按钮。
+5. 在「角色状态设置」中：
+   - 距离当前章节 10 章以内（设置可改）的最近状态会自动使用；
+   - 超过间隔或没有状态的角色会标记「需确认」：可以下拉选择更早的历史状态，或点「基于当前章节建立状态」让 AI 根据原文建立，或选「仅用基础档案」「不注入」；
+   - 自动匹配不到但需要参考的角色，可在底部手动添加。
+6. 角色状态确认完成后，生成加料时会把这些角色参考一并发送给 AI。
+
+> 角色状态的自动匹配只依据当前加料位置上下文（前文 / 后文）、选中片段和加料要求中的角色名或别名；单字名不会自动匹配，可在角色状态设置里手动添加。AI 建立状态只参考原文章节文本，不包含已插入的加料。
+
 ## 数据与备份
 
 - 小说与设置通过宿主 `api.extension.store` 落到本机数据目录：
@@ -102,15 +123,15 @@ npm run test:logic  # 纯逻辑自测（章节解析、合并、存储、提示�
 ```json
 {
   "format": "novel-spice-backup",
-  "version": 2,
+  "version": 3,
   "exportedAt": 1798194878160,
-  "settings": { "contextBefore": 1200, "contextAfter": 600, "responseLength": 0, "systemPrompt": "...", "markInsertionsOnExport": false, "applyCurrentPreset": true },
-  "novels": [ { "id": "novel-...", "title": "...", "chapters": [ { "id": "ch-...", "title": "...", "text": "...", "insertions": [ { "id": "ins-...", "anchor": 5, "order": 0, "content": "...", "createdAt": 1, "updatedAt": 1 } ] } ] } ],
+  "settings": { "contextBefore": 1200, "contextAfter": 600, "responseLength": 0, "systemPrompt": "...", "markInsertionsOnExport": false, "applyCurrentPreset": true, "characterStateSystemPrompt": "...", "characterStateMaxGap": 10, "characterStateContextChars": 12000 },
+  "novels": [ { "id": "novel-...", "title": "...", "chapters": [ { "id": "ch-...", "title": "...", "text": "...", "insertions": [ { "id": "ins-...", "anchor": 5, "order": 0, "content": "...", "createdAt": 1, "updatedAt": 1 } ] } ], "characters": [ { "id": "char-...", "name": "...", "aliases": [], "identity": "...", "appearance": "...", "states": [ { "id": "cst-...", "chapterId": "ch-...", "anchor": 5, "source": "ai", "note": "...", "data": { "status": "...", "appearance": "..." }, "createdAt": 1, "updatedAt": 1 } ] } ] } ],
   "memories": [ { "bookId": "novel-...", "lastChapterId": "ch-...", "scrollRatio": 0.42, "scrollAnchor": 12, "dialog": { "chapterId": "ch-...", "anchor": 5, "insertionId": null, "selectedText": "...", "instruction": "...", "feedback": "", "draft": "...", "draftHistory": [], "rounds": 1, "manual": false }, "updatedAt": 1 } ]
 }
 ```
 
-旧版（版本 1）备份没有 `memories` 字段，导入后小说与设置照常恢复，记忆按无数据处理。
+旧版（版本 1 / 2）备份没有 `characters`、新设置字段或缺 `memories`；导入时自动补空数组 / 默认值，原有小说、加料与设置照常恢复。
 
 ## 加料存储原理
 
@@ -139,12 +160,16 @@ npm run test:logic  # 纯逻辑自测（章节解析、合并、存储、提示�
   - `window.__TAURITAVERN__.api.extension.store` 持久化 JSON；
   - `window.SillyTavern.getContext().generateRaw({ prompt, systemPrompt, responseLength, trimNames })` 调用酒馆当前模型，不经过角色卡 / 世界书，也不会写入任何聊天记录；
   - `window.SillyTavern.getContext().chatCompletionSettings`（即 `oai_settings`）读取当前预设的 `prompts` 与 `prompt_order`，`powerUserSettings.sysprompt` 读取文本补全的系统提示词预设；`prompt_order` 优先取 `character_id = 100001`（全局顺序，兼容 100000），只保留 `enabled === true` 且非 marker 的提示词条目。
+- 角色状态建立单独调用 `generateRaw({ systemPrompt: 角色状态提示词, prompt })`，不叠加酒馆聊天预设（避免角色扮演预设干扰 JSON 输出）；加料流程仍按设置套用当前预设。
+- 角色状态存储为 `CharacterState.data` 的稀疏覆盖对象；解析时按章节顺序应用覆盖，未覆盖字段回退到角色基础档案。AI 返回的状态会与上一有效状态做差异比较，只保存真正变化的字段。
 - 下载文件使用 `<a download>` + `Blob URL`，TauriTavern 的下载桥会接管并弹出系统保存位置。
 - 插件是纯前端 ES module，打包为 `dist/index.js` + `dist/style.css`（Vue 3 已打进去，无外部运行时依赖）。
 - 测试脚本：
   - `scripts/selftest.ts`：分章 / Markdown 标题 / 合并 / 锚点偏移 / 上下文 / 提示词 / 清洗；
   - `scripts/selftest-storage.ts`：扩展存储读写、索引重建、备份导入导出、阅读记忆读写与旧备份兼容；
   - `scripts/selftest-controller.ts`：用内存扩展存储模拟「打开书 → 切章 → 滚动 → 填加料 → 关闭 → 重新进入」的记忆恢复流程；
+  - `scripts/selftest-characters.ts`：角色规范化、状态解析/继承、章节间隔、角色匹配、状态提示词材料节选与 JSON 解析；
+  - `scripts/selftest-controller-characters.ts`：角色 CRUD、10 章自动/需确认、选择历史状态、跳过/基础档案、AI 建立状态与无需新建状态、错误处理、持久化；
   - `scripts/ssr-check.mjs`：对所有界面状态做 SSR 渲染冒烟检查（需要 `@vitejs` 开发依赖，运行 `node scripts/ssr-check.mjs`）。
 
 ## 项目结构
@@ -165,9 +190,11 @@ src/
     ├── model.ts               分章、锚点、合并、导出、导入规范化
     ├── prompt.ts              提示词组装与 AI 输出清洗
     ├── preset.ts              当前酒馆预设 → 生成请求（消息数组）
+    ├── characters.ts          角色库、状态时间线、稀疏覆盖解析、角色匹配
+    ├── characterAi.ts         角色状态提示词 / 原文节选 / JSON 解析 / 加料角色参考
     ├── storage.ts             扩展存储封装（索引 / 设置 / 阅读记忆 / 备份）
     ├── download.ts            文件下载与上传编码识别
-    └── components/            书架、阅读器、加料弹窗、设置弹窗等
+    └── components/            书架、阅读器、角色库、角色状态设置、加料弹窗、设置弹窗等
 ```
 
 ## 已知限制
@@ -178,6 +205,8 @@ src/
 - 每次修改都会重写该本小说的整份 JSON，特别大的单本小说可能保存稍慢。
 - 每本书只保留最近一次阅读位置和最近一次加料弹窗内容；记忆写入有约 0.6 秒防抖，应用被强制终止时最后瞬间的滚动 / 输入可能来不及落盘。
 - AI 生成依赖酒馆已配置的模型连接；生成期间请勿在酒馆里同时发送聊天消息。
+- 角色自动匹配只按名称/别名（至少两个字）出现在当前上下文、选中片段或加料要求中来判断；未匹配到可在「角色状态设置」手动添加。AI 建立角色状态的质量取决于模型与原文字量，可在状态时间线中手动修正。
+- 每本书的角色库和状态存放在该书的 JSON 中，备份、导入导出、删除小说时会一起处理。
 - 插件数据只在本机，不做云同步；跨设备请用「导出数据 / 导入数据」。
 - 界面仅中文（`zh-Hans`）。
 

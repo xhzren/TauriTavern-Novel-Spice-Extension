@@ -102,7 +102,7 @@ assert.equal(loadedSettings.markInsertionsOnExport, true);
 
 const backup = await store.exportBackup();
 assert.equal(backup.format, 'novel-spice-backup');
-assert.equal(backup.version, 2);
+assert.equal(backup.version, 3);
 assert.equal(backup.novels.length, 1);
 assert.equal(backup.memories.length, 1);
 assert.equal(backup.memories[0].dialog?.draft, '她盯着门。');

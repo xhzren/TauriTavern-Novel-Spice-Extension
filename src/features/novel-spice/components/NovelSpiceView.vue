@@ -6,6 +6,7 @@ import NovelReader from './NovelReader.vue';
 import EnrichmentDialog from './EnrichmentDialog.vue';
 import SettingsDialog from './SettingsDialog.vue';
 import ConfirmDialog from './ConfirmDialog.vue';
+import CharacterManager from './CharacterManager.vue';
 
 const props = defineProps<{ controller: NovelSpiceFeatureController }>();
 
@@ -38,6 +39,7 @@ const dataImportMessage = computed(() => {
 
     <EnrichmentDialog v-if="controller.state.dialog" :controller="controller" />
     <SettingsDialog v-if="controller.state.settingsDraft" :controller="controller" />
+    <CharacterManager v-if="controller.state.characterManagerOpen" :controller="controller" />
 
     <ConfirmDialog
       v-if="controller.state.pendingDeleteNovel"

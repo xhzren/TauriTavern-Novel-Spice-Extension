@@ -1,3 +1,5 @@
+import { normalizeNovelCharacter, type NovelCharacter } from './characters';
+
 /**
  * 小说加料器核心数据模型与纯文本工具。
  *
@@ -33,6 +35,8 @@ export interface NovelBook {
     createdAt: number;
     updatedAt: number;
     chapters: NovelChapter[];
+    /** 本书自己的角色库；角色状态时间线保存在每个角色上。 */
+    characters: NovelCharacter[];
     sourceFileName?: string;
 }
 
@@ -429,6 +433,22 @@ export function normalizeNovel(raw: unknown): NovelBook | null {
     const title = typeof record.title === 'string' && record.title.trim()
         ? record.title.trim().slice(0, 160)
         : '未命名小说';
+    const chapterIds = new Set(chapters.map((chapter) => chapter.id));
+    const rawCharacters = Array.isArray(record.characters) ? record.characters : [];
+    const characters: NovelCharacter[] = [];
+    const usedCharacterIds = new Set<string>();
+    for (const rawCharacter of rawCharacters) {
+        const character = normalizeNovelCharacter(rawCharacter);
+        if (!character) {
+            continue;
+        }
+        if (usedCharacterIds.has(character.id)) {
+            character.id = createId('char');
+        }
+        usedCharacterIds.add(character.id);
+        character.states = character.states.filter((state) => chapterIds.has(state.chapterId));
+        characters.push(character);
+    }
 
     return {
         id: safeId(record.id, 'novel'),
@@ -436,6 +456,7 @@ export function normalizeNovel(raw: unknown): NovelBook | null {
         createdAt,
         updatedAt: typeof record.updatedAt === 'number' ? safeTimestamp(record.updatedAt) : createdAt,
         chapters,
+        characters,
         sourceFileName: typeof record.sourceFileName === 'string' ? record.sourceFileName : undefined,
     };
 }
@@ -565,6 +586,11 @@ function looksLikeChapterHeading(line: string): boolean {
         return false;
     }
 
+    // 正文句子也可能以“第一章……”开头；带句内标点的长句不作为章节标题。
+    if (/[。！？，；]/.test(trimmed)) {
+        return false;
+    }
+
     return CHAPTER_HEADING_PATTERNS.some((pattern) => pattern.test(trimmed));
 }
 
@@ -690,6 +716,7 @@ export function createNovelFromText(rawText: string, fileName: string): NovelBoo
             text: chapter.text,
             insertions: [],
         })),
+        characters: [],
         sourceFileName: fileName || undefined,
     };
 }

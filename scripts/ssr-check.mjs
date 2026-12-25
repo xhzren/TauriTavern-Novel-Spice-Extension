@@ -19,11 +19,22 @@ function makeController(stateOverrides = {}) {
         activeNovel: null,
         activeChapterId: null,
         view: 'shelf',
+        characterManagerOpen: false,
         memory: null,
         pendingScrollRatio: 0,
         pendingScrollAnchor: null,
         scrollRestoreToken: 0,
-        settings: { contextBefore: 1200, contextAfter: 600, responseLength: 0, systemPrompt: 'x', markInsertionsOnExport: false, applyCurrentPreset: true },
+        settings: {
+            contextBefore: 1200,
+            contextAfter: 600,
+            responseLength: 0,
+            systemPrompt: 'x',
+            markInsertionsOnExport: false,
+            applyCurrentPreset: true,
+            characterStateSystemPrompt: '角色状态提示词',
+            characterStateMaxGap: 10,
+            characterStateContextChars: 12000,
+        },
         settingsDraft: null,
         dialog: null,
         pendingDeleteNovel: null,
@@ -49,12 +60,41 @@ const chapter = {
         { id: 'ins-1', anchor: 5, order: 0, content: '门轴发出轻微的响声。', createdAt: Date.now(), updatedAt: Date.now() },
     ],
 };
+const characterStates = {
+    'char-1': [
+        {
+            id: 'cst-1', chapterId: 'ch-1', anchor: 3, source: 'ai', note: 'AI 建立',
+            data: { status: '健康', location: '房间', appearance: '黑色短发' }, createdAt: 1, updatedAt: 1,
+        },
+    ],
+    'char-2': [
+        {
+            id: 'cst-2', chapterId: 'ch-1', anchor: 4, source: 'manual', note: '',
+            data: { status: '警惕', location: '门后' }, createdAt: 2, updatedAt: 2,
+        },
+    ],
+};
+const characters = [
+    {
+        id: 'char-1', name: '林青', aliases: ['青儿'], role: '主角', summary: '故事的主角',
+        identity: '学生', appearance: '黑发黑眼', outfit: '校服', personality: '冷静',
+        speechStyle: '简短', abilities: '推理', motivation: '查明真相', relations: '与苏晴是朋友',
+        notes: '', tags: ['主角'], states: characterStates['char-1'], createdAt: 1, updatedAt: 1,
+    },
+    {
+        id: 'char-2', name: '苏晴', aliases: [], role: '配角', summary: '林青的朋友',
+        identity: '学生', appearance: '短发', outfit: '外套', personality: '直率',
+        speechStyle: '直接', abilities: '观察', motivation: '帮助朋友', relations: '与林青是朋友',
+        notes: '', tags: [], states: characterStates['char-2'], createdAt: 2, updatedAt: 2,
+    },
+];
 const novel = {
     id: 'novel-1',
     title: '测试小说',
     createdAt: Date.now(),
     updatedAt: Date.now(),
     chapters: [chapter],
+    characters,
 };
 const novelSummary = {
     id: novel.id,
@@ -78,6 +118,11 @@ const baseDialog = {
     manual: false,
     error: null,
     context: { before: '他推开门。', after: '门后一片漆黑。', percent: 30, paragraphIndex: 2, paragraphCount: 4 },
+    characterPlan: [],
+    characterSetupOpen: false,
+    characterBusyId: null,
+    characterError: null,
+    characterMessage: null,
 };
 
 const states = {
@@ -146,7 +191,46 @@ const states = {
     }),
     settings: makeController({
         novels: [novelSummary],
-        settingsDraft: { contextBefore: 1200, contextAfter: 600, responseLength: 0, systemPrompt: 'sys', markInsertionsOnExport: false, applyCurrentPreset: true },
+        settingsDraft: {
+            contextBefore: 1200,
+            contextAfter: 600,
+            responseLength: 0,
+            systemPrompt: 'sys',
+            markInsertionsOnExport: false,
+            applyCurrentPreset: true,
+            characterStateSystemPrompt: '角色状态提示词',
+            characterStateMaxGap: 10,
+            characterStateContextChars: 12000,
+        },
+    }),
+    dialogCharacters: makeController({
+        view: 'reader',
+        activeNovel: novel,
+        activeChapterId: 'ch-1',
+        dialog: {
+            ...baseDialog,
+            draft: '',
+            originalDraft: '',
+            characterPlan: [
+                {
+                    characterId: 'char-1', characterName: '林青', use: 'state', stateId: 'cst-1',
+                    stateChapterId: 'ch-1', stateChapterIndex: 0, gap: 0,
+                    needsDecision: false, autoSelected: true,
+                },
+                {
+                    characterId: 'char-2', characterName: '苏晴', use: 'state', stateId: 'cst-2',
+                    stateChapterId: 'ch-1', stateChapterIndex: 0, gap: 0,
+                    needsDecision: true, autoSelected: false,
+                },
+            ],
+            characterSetupOpen: true,
+        },
+    }),
+    characterManager: makeController({
+        view: 'reader',
+        activeNovel: novel,
+        activeChapterId: 'ch-1',
+        characterManagerOpen: true,
     }),
     confirmDelete: makeController({ novels: [novelSummary], pendingDeleteNovel: novelSummary }),
     confirmImport: makeController({
@@ -182,6 +266,13 @@ for (const [name, controller] of Object.entries(states)) {
             if (!html.includes('她盯着门，迟迟没有动。')) throw new Error('missing remembered draft preview');
         }
         if (name === 'settings' && !html.includes('自动套用酒馆当前预设')) throw new Error('missing preset toggle');
+        if (name === 'settings' && !html.includes('角色状态提示词')) throw new Error('missing character state settings');
+        if (name === 'dialogCharacters') {
+            if (!html.includes('角色状态设置')) throw new Error('missing character setup panel');
+            if (!html.includes('基于当前章节建立状态')) throw new Error('missing create state button');
+            if (!html.includes('需确认')) throw new Error('missing pending character badge');
+        }
+        if (name === 'characterManager' && !html.includes('角色库')) throw new Error('missing character manager');
     } catch (error) {
         failures += 1;
         console.error(`ssr FAIL: ${name}`, error);

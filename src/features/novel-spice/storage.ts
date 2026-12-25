@@ -1,5 +1,12 @@
 import type { HostClient } from '../../host/client';
 import {
+    DEFAULT_CHARACTER_STATE_CONTEXT_CHARS,
+    DEFAULT_CHARACTER_STATE_MAX_GAP,
+    MAX_CHARACTER_STATE_CONTEXT_CHARS,
+    MIN_CHARACTER_STATE_CONTEXT_CHARS,
+} from './characters';
+import { DEFAULT_CHARACTER_STATE_SYSTEM_PROMPT } from './characterAi';
+import {
     normalizeNovel,
     normalizeNovelMemory,
     summarizeNovel,
@@ -17,7 +24,7 @@ const INDEX_KEY = 'index';
 const SETTINGS_KEY = 'settings';
 
 export const BACKUP_FORMAT = 'novel-spice-backup';
-export const BACKUP_VERSION = 2;
+export const BACKUP_VERSION = 3;
 
 export interface NovelSpiceSettings {
     contextBefore: number;
@@ -26,6 +33,12 @@ export interface NovelSpiceSettings {
     systemPrompt: string;
     markInsertionsOnExport: boolean;
     applyCurrentPreset: boolean;
+    /** 建立角色状态时使用的独立系统提示词。 */
+    characterStateSystemPrompt: string;
+    /** 最近状态超过这个章节间隔时，不再自动使用，需用户选择或新建。 */
+    characterStateMaxGap: number;
+    /** 建立角色状态时最多发送多少字的区间原文。 */
+    characterStateContextChars: number;
 }
 
 export const DEFAULT_SETTINGS: NovelSpiceSettings = {
@@ -35,6 +48,9 @@ export const DEFAULT_SETTINGS: NovelSpiceSettings = {
     systemPrompt: DEFAULT_SYSTEM_PROMPT,
     markInsertionsOnExport: false,
     applyCurrentPreset: true,
+    characterStateSystemPrompt: DEFAULT_CHARACTER_STATE_SYSTEM_PROMPT,
+    characterStateMaxGap: DEFAULT_CHARACTER_STATE_MAX_GAP,
+    characterStateContextChars: DEFAULT_CHARACTER_STATE_CONTEXT_CHARS,
 };
 
 export interface NovelBackup {
@@ -90,6 +106,22 @@ export function normalizeSettings(raw: unknown): NovelSpiceSettings {
         applyCurrentPreset: typeof record.applyCurrentPreset === 'boolean'
             ? record.applyCurrentPreset
             : DEFAULT_SETTINGS.applyCurrentPreset,
+        characterStateSystemPrompt: typeof record.characterStateSystemPrompt === 'string'
+            && record.characterStateSystemPrompt.trim()
+            ? record.characterStateSystemPrompt
+            : DEFAULT_SETTINGS.characterStateSystemPrompt,
+        characterStateMaxGap: clampNumber(
+            record.characterStateMaxGap,
+            0,
+            999,
+            DEFAULT_SETTINGS.characterStateMaxGap,
+        ),
+        characterStateContextChars: clampNumber(
+            record.characterStateContextChars,
+            MIN_CHARACTER_STATE_CONTEXT_CHARS,
+            MAX_CHARACTER_STATE_CONTEXT_CHARS,
+            DEFAULT_SETTINGS.characterStateContextChars,
+        ),
     };
 }
 

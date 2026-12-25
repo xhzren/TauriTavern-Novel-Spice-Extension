@@ -17,6 +17,23 @@ import {
     type NovelMemory,
     type NovelSummary,
 } from './model';
+import {
+    findRelevantCharacters,
+    formatChapterOptionLabel,
+    getChapterIndexById,
+    getCharacterStateChapterIndex,
+    hasCharacterStateOverrides,
+    normalizeCharacterState,
+    normalizeNovelCharacter,
+    type CharacterState,
+    type NovelCharacter,
+} from './characters';
+import {
+    buildCharacterReferenceBlock,
+    buildCharacterStatePrompt,
+    findLatestCharacterStateInfo,
+    parseCharacterStateResponse,
+} from './characterAi';
 import { buildEnrichmentPrompt, cleanAiOutput } from './prompt';
 import { applyCurrentPreset } from './preset';
 import {
@@ -50,6 +67,20 @@ export interface DialogContextPreview {
     paragraphCount: number;
 }
 
+export type CharacterPlanUse = 'state' | 'profile' | 'skip';
+
+export interface DialogCharacterPlanItem {
+    characterId: string;
+    characterName: string;
+    use: CharacterPlanUse;
+    stateId: string | null;
+    stateChapterId: string | null;
+    stateChapterIndex: number | null;
+    gap: number | null;
+    needsDecision: boolean;
+    autoSelected: boolean;
+}
+
 export interface EnrichmentDialogState {
     target: EnrichmentDialogTarget;
     instruction: string;
@@ -63,6 +94,11 @@ export interface EnrichmentDialogState {
     manual: boolean;
     error: string | null;
     context: DialogContextPreview;
+    characterPlan: DialogCharacterPlanItem[];
+    characterSetupOpen: boolean;
+    characterBusyId: string | null;
+    characterError: string | null;
+    characterMessage: string | null;
 }
 
 export interface PendingDataImport {
@@ -80,6 +116,7 @@ export interface NovelSpiceState {
     activeNovel: NovelBook | null;
     activeChapterId: string | null;
     view: 'shelf' | 'reader';
+    characterManagerOpen: boolean;
     /** 当前打开小说的阅读/加料记忆。 */
     memory: NovelMemory | null;
     /** 阅读器需要恢复到的滚动比例与顶部段落的原文字符偏移。 */
@@ -122,6 +159,23 @@ export interface NovelSpiceFeatureController extends CreatorFeatureController {
     discardDialog(): void;
     resumeRememberedDialog(): void;
     clearRememberedDialog(): void;
+    // 角色状态确认
+    openCharacterSetup(): void;
+    closeCharacterSetup(): void;
+    addCharacterToDialogPlan(characterId: string): void;
+    setCharacterPlanStateSelection(characterId: string, stateId: string): void;
+    confirmCharacterPlanChoice(characterId: string): void;
+    chooseCharacterProfile(characterId: string): void;
+    skipCharacter(characterId: string): void;
+    reopenCharacterDecision(characterId: string): void;
+    buildCharacterStateForDialog(characterId: string): Promise<void>;
+    // 角色库
+    openCharacterManager(): void;
+    closeCharacterManager(): void;
+    saveCharacter(character: NovelCharacter): Promise<boolean>;
+    deleteCharacter(characterId: string): Promise<boolean>;
+    saveCharacterState(characterId: string, state: CharacterState): Promise<boolean>;
+    deleteCharacterState(characterId: string, stateId: string): Promise<boolean>;
     appendInstruction(text: string): void;
     startManualDraft(): void;
     generate(kind: 'fresh' | 'optimize'): Promise<void>;
@@ -163,6 +217,7 @@ export function createNovelSpiceController(context: CreatorRuntimeContext): Nove
         activeNovel: null,
         activeChapterId: null,
         view: 'shelf',
+        characterManagerOpen: false,
         memory: null,
         pendingScrollRatio: 0,
         pendingScrollAnchor: null,
@@ -385,6 +440,7 @@ export function createNovelSpiceController(context: CreatorRuntimeContext): Nove
         chapterId?: string,
     ) => {
         state.dialog = null;
+        state.characterManagerOpen = false;
         const loadedMemory = memory ?? createNovelMemory(novel.id);
         loadedMemory.bookId = novel.id;
 
@@ -429,6 +485,147 @@ export function createNovelSpiceController(context: CreatorRuntimeContext): Nove
         state.activeNovel?.id === id ? state.activeNovel : ensureStore().loadNovel(id)
     );
 
+    const createCharacterPlanItem = (
+        character: NovelCharacter,
+        chapterId: string,
+    ): DialogCharacterPlanItem => {
+        const novel = state.activeNovel;
+        if (!novel) {
+            return {
+                characterId: character.id,
+                characterName: character.name,
+                use: 'skip',
+                stateId: null,
+                stateChapterId: null,
+                stateChapterIndex: null,
+                gap: null,
+                needsDecision: true,
+                autoSelected: false,
+            };
+        }
+
+        const info = findLatestCharacterStateInfo(character, novel, chapterId);
+        if (!info.latest || info.gap === null) {
+            return {
+                characterId: character.id,
+                characterName: character.name,
+                use: 'profile',
+                stateId: null,
+                stateChapterId: null,
+                stateChapterIndex: null,
+                gap: null,
+                needsDecision: true,
+                autoSelected: false,
+            };
+        }
+
+        const fresh = info.gap <= state.settings.characterStateMaxGap;
+        return {
+            characterId: character.id,
+            characterName: character.name,
+            use: 'state',
+            stateId: info.latest.id,
+            stateChapterId: info.latest.chapterId,
+            stateChapterIndex: info.chapterIndex,
+            gap: info.gap,
+            needsDecision: !fresh,
+            autoSelected: fresh,
+        };
+    };
+
+    const getDialogRelevanceText = (dialog: EnrichmentDialogState, chapter: NovelChapter): string => {
+        const insertion = dialog.target.insertionId
+            ? chapter.insertions.find((entry) => entry.id === dialog.target.insertionId)
+            : null;
+        const order = insertion ? insertion.order : nextInsertionOrder(chapter);
+        const extracted = extractInsertionContext(chapter, dialog.target.anchor, order, {
+            beforeChars: state.settings.contextBefore,
+            afterChars: state.settings.contextAfter,
+            excludeInsertionId: dialog.target.insertionId,
+        });
+        return [
+            extracted.before,
+            dialog.target.selectedText ?? '',
+            extracted.after,
+            dialog.instruction,
+        ].filter((part) => part.trim()).join('\n');
+    };
+
+    const refreshDialogCharacterPlanInternal = (): void => {
+        const dialog = state.dialog;
+        const novel = state.activeNovel;
+        const chapter = getDialogChapter();
+        if (!dialog || !novel || !chapter) {
+            return;
+        }
+
+        const currentIndex = getChapterIndexById(novel, chapter.id);
+        const next: DialogCharacterPlanItem[] = [];
+        const seen = new Set<string>();
+
+        for (const existing of dialog.characterPlan) {
+            const character = novel.characters.find((entry) => entry.id === existing.characterId);
+            if (!character || seen.has(character.id)) {
+                continue;
+            }
+            seen.add(character.id);
+            const item: DialogCharacterPlanItem = { ...existing, characterName: character.name };
+
+            if (item.use === 'state') {
+                const stateEntry = character.states.find((entry) => entry.id === item.stateId);
+                const stateIndex = stateEntry ? getCharacterStateChapterIndex(novel, stateEntry) : -1;
+                if (!stateEntry || stateIndex < 0 || stateIndex > currentIndex) {
+                    next.push(createCharacterPlanItem(character, chapter.id));
+                    continue;
+                }
+                item.stateChapterId = stateEntry.chapterId;
+                item.stateChapterIndex = stateIndex;
+                item.gap = currentIndex - stateIndex;
+                if (item.autoSelected && item.gap > state.settings.characterStateMaxGap) {
+                    item.autoSelected = false;
+                    item.needsDecision = true;
+                }
+            }
+            next.push(item);
+        }
+
+        const relevanceText = getDialogRelevanceText(dialog, chapter);
+        for (const character of findRelevantCharacters(novel.characters, relevanceText)) {
+            if (seen.has(character.id)) {
+                continue;
+            }
+            seen.add(character.id);
+            next.push(createCharacterPlanItem(character, chapter.id));
+        }
+
+        dialog.characterPlan = next;
+    };
+
+    const setCharacterItemToLatestState = (
+        item: DialogCharacterPlanItem,
+        character: NovelCharacter,
+        chapterId: string,
+    ): void => {
+        const novel = state.activeNovel;
+        if (!novel) {
+            return;
+        }
+        const info = findLatestCharacterStateInfo(character, novel, chapterId);
+        if (!info.latest || info.gap === null) {
+            item.use = 'profile';
+            item.stateId = null;
+            item.stateChapterId = null;
+            item.stateChapterIndex = null;
+            item.gap = null;
+            return;
+        }
+        item.use = 'state';
+        item.stateId = info.latest.id;
+        item.stateChapterId = info.latest.chapterId;
+        item.stateChapterIndex = info.chapterIndex;
+        item.gap = info.gap;
+    };
+
     const openCreateDialogInternal = (chapterId: string, anchor: number, selectedText?: string): void => {
         const chapter = state.activeNovel?.chapters.find((entry) => entry.id === chapterId);
         if (!chapter) {
@@ -454,7 +651,13 @@ export function createNovelSpiceController(context: CreatorRuntimeContext): Nove
             manual: restored?.manual ?? false,
             error: null,
             context: buildContextPreview(chapter, safeAnchor, order),
+            characterPlan: [],
+            characterSetupOpen: false,
+            characterBusyId: null,
+            characterError: null,
+            characterMessage: null,
         };
+        refreshDialogCharacterPlanInternal();
         captureDialogMemory(state.dialog);
         scheduleMemoryPersist(150);
     };
@@ -486,7 +689,13 @@ export function createNovelSpiceController(context: CreatorRuntimeContext): Nove
             manual: restored?.manual ?? false,
             error: null,
             context: buildContextPreview(chapter, insertion.anchor, insertion.order, insertion.id),
+            characterPlan: [],
+            characterSetupOpen: false,
+            characterBusyId: null,
+            characterError: null,
+            characterMessage: null,
         };
+        refreshDialogCharacterPlanInternal();
         captureDialogMemory(state.dialog);
         scheduleMemoryPersist(150);
     };
@@ -610,6 +819,7 @@ export function createNovelSpiceController(context: CreatorRuntimeContext): Nove
             }
             void flushMemoryPersist();
             state.dialog = null;
+            state.characterManagerOpen = false;
             state.activeNovel = null;
             state.activeChapterId = null;
             state.memory = null;
@@ -641,6 +851,7 @@ export function createNovelSpiceController(context: CreatorRuntimeContext): Nove
                 state.novels = state.novels.filter((entry) => entry.id !== target.id);
                 if (state.activeNovel?.id === target.id) {
                     state.dialog = null;
+                    state.characterManagerOpen = false;
                     state.activeNovel = null;
                     state.activeChapterId = null;
                     state.memory = null;
@@ -814,6 +1025,457 @@ export function createNovelSpiceController(context: CreatorRuntimeContext): Nove
         resumeRememberedDialog: resumeRememberedDialogInternal,
         clearRememberedDialog: clearRememberedDialogInternal,
 
+        openCharacterSetup() {
+            const dialog = state.dialog;
+            if (!dialog || dialog.isGenerating || dialog.characterBusyId) {
+                return;
+            }
+            refreshDialogCharacterPlanInternal();
+            dialog.characterSetupOpen = true;
+            dialog.characterError = null;
+            dialog.characterMessage = null;
+        },
+
+        closeCharacterSetup() {
+            const dialog = state.dialog;
+            if (!dialog || dialog.characterBusyId) {
+                return;
+            }
+            dialog.characterSetupOpen = false;
+        },
+
+        addCharacterToDialogPlan(characterId) {
+            const dialog = state.dialog;
+            const novel = state.activeNovel;
+            const chapter = getDialogChapter();
+            if (!dialog || !novel || !chapter) {
+                return;
+            }
+            if (dialog.characterPlan.some((item) => item.characterId === characterId)) {
+                return;
+            }
+            const character = novel.characters.find((entry) => entry.id === characterId);
+            if (!character) {
+                return;
+            }
+            dialog.characterPlan = [
+                ...dialog.characterPlan,
+                createCharacterPlanItem(character, chapter.id),
+            ];
+            dialog.characterError = null;
+            dialog.characterMessage = null;
+        },
+
+        setCharacterPlanStateSelection(characterId, stateId) {
+            const dialog = state.dialog;
+            const novel = state.activeNovel;
+            const chapter = getDialogChapter();
+            if (!dialog || !novel || !chapter) {
+                return;
+            }
+            const item = dialog.characterPlan.find((entry) => entry.characterId === characterId);
+            const character = novel.characters.find((entry) => entry.id === characterId);
+            if (!item || !character) {
+                return;
+            }
+            const stateEntry = character.states.find((entry) => entry.id === stateId);
+            const stateIndex = stateEntry ? getCharacterStateChapterIndex(novel, stateEntry) : -1;
+            const currentIndex = getChapterIndexById(novel, chapter.id);
+            if (!stateEntry || stateIndex < 0 || stateIndex > currentIndex) {
+                dialog.characterError = '只能选择当前章节或更早章节的状态。';
+                return;
+            }
+            item.use = 'state';
+            item.stateId = stateEntry.id;
+            item.stateChapterId = stateEntry.chapterId;
+            item.stateChapterIndex = stateIndex;
+            item.gap = currentIndex - stateIndex;
+            item.autoSelected = false;
+            dialog.characterError = null;
+            dialog.characterMessage = null;
+        },
+
+        confirmCharacterPlanChoice(characterId) {
+            const dialog = state.dialog;
+            const novel = state.activeNovel;
+            const chapter = getDialogChapter();
+            if (!dialog || !novel || !chapter) {
+                return;
+            }
+            const item = dialog.characterPlan.find((entry) => entry.characterId === characterId);
+            if (!item) {
+                return;
+            }
+            if (item.use === 'state') {
+                const character = novel.characters.find((entry) => entry.id === characterId);
+                const stateEntry = character?.states.find((entry) => entry.id === item.stateId);
+                const stateIndex = stateEntry && character
+                    ? getCharacterStateChapterIndex(novel, stateEntry)
+                    : -1;
+                const currentIndex = getChapterIndexById(novel, chapter.id);
+                if (!stateEntry || stateIndex < 0 || stateIndex > currentIndex) {
+                    dialog.characterError = '请选择一个当前章节或更早的状态。';
+                    return;
+                }
+                item.stateChapterId = stateEntry.chapterId;
+                item.stateChapterIndex = stateIndex;
+                item.gap = currentIndex - stateIndex;
+            }
+            item.needsDecision = false;
+            item.autoSelected = false;
+            dialog.characterError = null;
+            dialog.characterMessage = null;
+        },
+
+        chooseCharacterProfile(characterId) {
+            const dialog = state.dialog;
+            if (!dialog) {
+                return;
+            }
+            const item = dialog.characterPlan.find((entry) => entry.characterId === characterId);
+            if (!item) {
+                return;
+            }
+            item.use = 'profile';
+            item.stateId = null;
+            item.stateChapterId = null;
+            item.stateChapterIndex = null;
+            item.gap = null;
+            item.needsDecision = false;
+            item.autoSelected = false;
+            dialog.characterError = null;
+            dialog.characterMessage = null;
+        },
+
+        skipCharacter(characterId) {
+            const dialog = state.dialog;
+            if (!dialog) {
+                return;
+            }
+            const item = dialog.characterPlan.find((entry) => entry.characterId === characterId);
+            if (!item) {
+                return;
+            }
+            item.use = 'skip';
+            item.stateId = null;
+            item.stateChapterId = null;
+            item.stateChapterIndex = null;
+            item.gap = null;
+            item.needsDecision = false;
+            item.autoSelected = false;
+            dialog.characterError = null;
+            dialog.characterMessage = null;
+        },
+
+        reopenCharacterDecision(characterId) {
+            const dialog = state.dialog;
+            const novel = state.activeNovel;
+            const chapter = getDialogChapter();
+            if (!dialog || !novel || !chapter) {
+                return;
+            }
+            const item = dialog.characterPlan.find((entry) => entry.characterId === characterId);
+            const character = novel.characters.find((entry) => entry.id === characterId);
+            if (!item || !character) {
+                return;
+            }
+            const currentIndex = getChapterIndexById(novel, chapter.id);
+            const existingState = item.use === 'state' && item.stateId
+                ? character.states.find((entry) => entry.id === item.stateId)
+                : null;
+            const existingIndex = existingState
+                ? getCharacterStateChapterIndex(novel, existingState)
+                : -1;
+            if (existingState && existingIndex >= 0 && existingIndex <= currentIndex) {
+                item.stateChapterId = existingState.chapterId;
+                item.stateChapterIndex = existingIndex;
+                item.gap = currentIndex - existingIndex;
+            } else {
+                setCharacterItemToLatestState(item, character, chapter.id);
+            }
+            item.needsDecision = true;
+            item.autoSelected = false;
+            dialog.characterError = null;
+            dialog.characterMessage = null;
+        },
+
+        async buildCharacterStateForDialog(characterId) {
+            const dialog = state.dialog;
+            const novel = state.activeNovel;
+            const chapter = getDialogChapter();
+            if (!dialog || !novel || !chapter) {
+                return;
+            }
+            if (dialog.isGenerating || dialog.characterBusyId || state.busyLabel) {
+                return;
+            }
+            const character = novel.characters.find((entry) => entry.id === characterId);
+            const item = dialog.characterPlan.find((entry) => entry.characterId === characterId);
+            if (!character || !item) {
+                return;
+            }
+
+            dialog.characterBusyId = characterId;
+            dialog.characterError = null;
+            dialog.characterMessage = null;
+            try {
+                const info = findLatestCharacterStateInfo(character, novel, chapter.id);
+                const prompt = buildCharacterStatePrompt({
+                    book: novel,
+                    character,
+                    previousState: info.latest,
+                    currentChapterId: chapter.id,
+                    currentAnchor: dialog.target.anchor,
+                    maxContextChars: state.settings.characterStateContextChars,
+                    systemPrompt: state.settings.characterStateSystemPrompt,
+                });
+                const raw = await context.host.generateText({
+                    systemPrompt: prompt.systemPrompt,
+                    prompt: prompt.prompt,
+                });
+                const parsed = parseCharacterStateResponse(raw, prompt.previousStateData);
+                if (state.dialog !== dialog) {
+                    return;
+                }
+
+                if (parsed.needNewState) {
+                    const now = Date.now();
+                    const newState: CharacterState = {
+                        id: createId('cst'),
+                        chapterId: chapter.id,
+                        anchor: dialog.target.anchor,
+                        source: 'ai',
+                        note: parsed.reason || 'AI 建立状态',
+                        data: parsed.overrides,
+                        createdAt: now,
+                        updatedAt: now,
+                    };
+                    const previousStates = character.states;
+                    const previousUpdatedAt = character.updatedAt;
+                    character.states = [...previousStates, newState];
+                    character.updatedAt = now;
+                    try {
+                        await persistActiveNovel();
+                    } catch (error) {
+                        character.states = previousStates;
+                        character.updatedAt = previousUpdatedAt;
+                        throw error;
+                    }
+                    if (state.dialog !== dialog) {
+                        return;
+                    }
+                    item.use = 'state';
+                    item.stateId = newState.id;
+                    item.stateChapterId = chapter.id;
+                    item.stateChapterIndex = getChapterIndexById(novel, chapter.id);
+                    item.gap = 0;
+                    item.needsDecision = false;
+                    item.autoSelected = false;
+                    dialog.characterMessage = `已为「${character.name}」建立${formatChapterOptionLabel(novel, chapter.id)}的状态。`;
+                    return;
+                }
+
+                const latestInfo = findLatestCharacterStateInfo(character, novel, chapter.id);
+                if (latestInfo.latest) {
+                    item.use = 'state';
+                    item.stateId = latestInfo.latest.id;
+                    item.stateChapterId = latestInfo.latest.chapterId;
+                    item.stateChapterIndex = latestInfo.chapterIndex;
+                    item.gap = latestInfo.gap;
+                    item.needsDecision = false;
+                    item.autoSelected = false;
+                    const chapterLabel = formatChapterOptionLabel(novel, latestInfo.latest.chapterId);
+                    const reason = parsed.reason ? `（${parsed.reason}）` : '';
+                    dialog.characterMessage = `AI 判断无需为「${character.name}」新建状态，已选用最近状态（${chapterLabel}）${reason}。`;
+                } else {
+                    item.use = 'profile';
+                    item.stateId = null;
+                    item.stateChapterId = null;
+                    item.stateChapterIndex = null;
+                    item.gap = null;
+                    item.needsDecision = false;
+                    item.autoSelected = false;
+                    const reason = parsed.reason ? `（${parsed.reason}）` : '';
+                    dialog.characterMessage = `AI 判断无需为「${character.name}」新建状态，当前将仅使用基础档案${reason}。`;
+                }
+            } catch (error) {
+                dialog.characterError = errorMessage(error);
+            } finally {
+                if (state.dialog === dialog) {
+                    dialog.characterBusyId = null;
+                }
+            }
+        },
+
+        openCharacterManager() {
+            if (!state.activeNovel) {
+                return;
+            }
+            state.characterManagerOpen = true;
+        },
+
+        closeCharacterManager() {
+            state.characterManagerOpen = false;
+        },
+
+        async saveCharacter(character) {
+            const novel = state.activeNovel;
+            if (!novel || state.busyLabel) {
+                return false;
+            }
+            const normalized = normalizeNovelCharacter(character);
+            if (!normalized) {
+                pushToast('角色名称不能为空。', 'error');
+                return false;
+            }
+            const chapterIds = new Set(novel.chapters.map((chapter) => chapter.id));
+            normalized.states = normalized.states.filter((state) => chapterIds.has(state.chapterId));
+            const now = Date.now();
+            const previous = novel.characters;
+            const index = previous.findIndex((entry) => entry.id === normalized.id);
+            const next = previous.slice();
+            if (index >= 0) {
+                normalized.createdAt = previous[index].createdAt;
+                normalized.updatedAt = now;
+                next.splice(index, 1, normalized);
+            } else {
+                normalized.updatedAt = now;
+                next.push(normalized);
+            }
+            novel.characters = next;
+            state.busyLabel = '正在保存角色…';
+            try {
+                await persistActiveNovel();
+                pushToast('角色已保存', 'success');
+                return true;
+            } catch (error) {
+                novel.characters = previous;
+                pushToast(errorMessage(error), 'error');
+                return false;
+            } finally {
+                state.busyLabel = null;
+            }
+        },
+
+        async deleteCharacter(characterId) {
+            const novel = state.activeNovel;
+            if (!novel || state.busyLabel) {
+                return false;
+            }
+            const previous = novel.characters;
+            const next = previous.filter((entry) => entry.id !== characterId);
+            if (next.length === previous.length) {
+                return false;
+            }
+            novel.characters = next;
+            state.busyLabel = '正在删除角色…';
+            try {
+                await persistActiveNovel();
+                if (state.dialog) {
+                    refreshDialogCharacterPlanInternal();
+                }
+                pushToast('角色已删除', 'success');
+                return true;
+            } catch (error) {
+                novel.characters = previous;
+                pushToast(errorMessage(error), 'error');
+                return false;
+            } finally {
+                state.busyLabel = null;
+            }
+        },
+
+        async saveCharacterState(characterId, stateInput) {
+            const novel = state.activeNovel;
+            if (!novel || state.busyLabel) {
+                return false;
+            }
+            const character = novel.characters.find((entry) => entry.id === characterId);
+            if (!character) {
+                pushToast('没有找到这个角色。', 'error');
+                return false;
+            }
+            const normalized = normalizeCharacterState(stateInput);
+            if (!normalized) {
+                pushToast('状态缺少所属章节。', 'error');
+                return false;
+            }
+            if (!novel.chapters.some((chapter) => chapter.id === normalized.chapterId)) {
+                pushToast('状态所属的章节不存在。', 'error');
+                return false;
+            }
+            if (!hasCharacterStateOverrides(normalized.data)) {
+                pushToast('至少填写一个发生变化的状态字段。', 'error');
+                return false;
+            }
+            const previousStates = character.states;
+            const previousUpdatedAt = character.updatedAt;
+            const now = Date.now();
+            const index = previousStates.findIndex((entry) => entry.id === normalized.id);
+            const next = previousStates.slice();
+            if (index >= 0) {
+                normalized.createdAt = previousStates[index].createdAt;
+                normalized.updatedAt = now;
+                next.splice(index, 1, normalized);
+            } else {
+                normalized.updatedAt = now;
+                next.push(normalized);
+            }
+            character.states = next;
+            character.updatedAt = now;
+            state.busyLabel = '正在保存角色状态…';
+            try {
+                await persistActiveNovel();
+                if (state.dialog) {
+                    refreshDialogCharacterPlanInternal();
+                }
+                pushToast('角色状态已保存', 'success');
+                return true;
+            } catch (error) {
+                character.states = previousStates;
+                character.updatedAt = previousUpdatedAt;
+                pushToast(errorMessage(error), 'error');
+                return false;
+            } finally {
+                state.busyLabel = null;
+            }
+        },
+
+        async deleteCharacterState(characterId, stateId) {
+            const novel = state.activeNovel;
+            if (!novel || state.busyLabel) {
+                return false;
+            }
+            const character = novel.characters.find((entry) => entry.id === characterId);
+            if (!character) {
+                return false;
+            }
+            const previousStates = character.states;
+            const previousUpdatedAt = character.updatedAt;
+            const next = previousStates.filter((entry) => entry.id !== stateId);
+            if (next.length === previousStates.length) {
+                return false;
+            }
+            character.states = next;
+            character.updatedAt = Date.now();
+            state.busyLabel = '正在删除角色状态…';
+            try {
+                await persistActiveNovel();
+                if (state.dialog) {
+                    refreshDialogCharacterPlanInternal();
+                }
+                pushToast('角色状态已删除', 'success');
+                return true;
+            } catch (error) {
+                character.states = previousStates;
+                character.updatedAt = previousUpdatedAt;
+                pushToast(errorMessage(error), 'error');
+                return false;
+            } finally {
+                state.busyLabel = null;
+            }
+        },
+
         appendInstruction(text) {
             const dialog = state.dialog;
             if (!dialog) {
@@ -853,6 +1515,39 @@ export function createNovelSpiceController(context: CreatorRuntimeContext): Nove
                 dialog.error = '请先填写加料要求。';
                 return;
             }
+            if (dialog.characterBusyId || state.busyLabel) {
+                return;
+            }
+
+            refreshDialogCharacterPlanInternal();
+            const pendingCharacters = dialog.characterPlan.filter((item) => item.needsDecision);
+            if (pendingCharacters.length > 0) {
+                dialog.characterSetupOpen = true;
+                dialog.error = `有 ${pendingCharacters.length} 个角色状态需要确认，请先完成角色状态设置再生成。`;
+                return;
+            }
+
+            const characterBlocks: string[] = [];
+            for (const item of dialog.characterPlan) {
+                if (item.use === 'skip') {
+                    continue;
+                }
+                const character = novel.characters.find((entry) => entry.id === item.characterId);
+                if (!character) {
+                    continue;
+                }
+                let selectedState: CharacterState | null = null;
+                if (item.use === 'state') {
+                    selectedState = character.states.find((entry) => entry.id === item.stateId) ?? null;
+                    if (!selectedState) {
+                        dialog.characterSetupOpen = true;
+                        dialog.error = '角色状态已变化，请重新确认角色状态后再生成。';
+                        return;
+                    }
+                }
+                characterBlocks.push(buildCharacterReferenceBlock(novel, character, selectedState));
+            }
+            const characterReference = characterBlocks.join('\n\n');
 
             dialog.isGenerating = true;
             dialog.error = null;
@@ -873,6 +1568,7 @@ export function createNovelSpiceController(context: CreatorRuntimeContext): Nove
                     contextBefore: state.settings.contextBefore,
                     contextAfter: state.settings.contextAfter,
                     systemPrompt: state.settings.systemPrompt,
+                    characterReference,
                 });
 
                 const snapshot = state.settings.applyCurrentPreset
