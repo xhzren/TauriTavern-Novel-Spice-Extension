@@ -3796,32 +3796,79 @@ function Ec(e) {
 	return n && (t = n[1].trim()), t = t.replace(/^(?:加料内容|加料结果|最终文字|输出)\s*[:：]\s*/, "").trim(), t;
 }
 //#endregion
+//#region src/features/novel-spice/preset.ts
+var Dc = "补充说明：本次调用会加载酒馆的当前预设，预设里的文风、语言习惯、写作规则和禁用事项请尽量遵守；但本次的实际任务是「为小说指定位置加料」，不是继续进行角色扮演聊天。如果预设内容要求你扮演角色、以第一人称回复、继续当前对话或只输出特定格式，请以本任务的加料要求和输出要求为准，只输出要插入的正文。";
+function Oc(e, t) {
+	if (!t) return {
+		systemPrompt: e.systemPrompt,
+		prompt: e.prompt
+	};
+	if (t.api === "openai") {
+		let n = [], r = !1;
+		for (let i of t.segments) {
+			if (i.kind === "historySlot") {
+				r ||= (n.push({
+					role: "user",
+					content: e.prompt
+				}), !0);
+				continue;
+			}
+			n.push({
+				role: i.role,
+				content: i.content
+			});
+		}
+		return r || n.push({
+			role: "user",
+			content: e.prompt
+		}), n.push({
+			role: "system",
+			content: Dc
+		}), {
+			systemPrompt: e.systemPrompt,
+			prompt: n
+		};
+	}
+	let n = t.systemPromptPreset;
+	if (!n) return {
+		systemPrompt: e.systemPrompt,
+		prompt: e.prompt
+	};
+	let r = n.postHistory.trim();
+	return {
+		systemPrompt: `${n.content.trim()}\n\n${e.systemPrompt}`,
+		prompt: `${e.prompt}${r ? `\n\n${r}` : ""}\n\n${Dc}`
+	};
+}
+//#endregion
 //#region src/features/novel-spice/storage.ts
-var Dc = "novel-spice", Oc = "meta", kc = "novels", Ac = "index", jc = "settings", Mc = "novel-spice-backup", Nc = {
+var kc = "novel-spice", Ac = "meta", jc = "novels", Mc = "index", Nc = "settings", Pc = "novel-spice-backup", Fc = {
 	contextBefore: 1200,
 	contextAfter: 600,
 	responseLength: 0,
 	systemPrompt: wc,
-	markInsertionsOnExport: !1
+	markInsertionsOnExport: !1,
+	applyCurrentPreset: !0
 };
-function Pc(e) {
+function Ic(e) {
 	return typeof e == "object" && !!e && !Array.isArray(e);
 }
-function Fc(e, t, n, r) {
+function Lc(e, t, n, r) {
 	return typeof e != "number" || !Number.isFinite(e) ? r : Math.max(t, Math.min(n, Math.round(e)));
 }
-function Ic(e) {
-	let t = Pc(e) ? e : {};
+function Rc(e) {
+	let t = Ic(e) ? e : {};
 	return {
-		contextBefore: Fc(t.contextBefore, 200, 8e3, Nc.contextBefore),
-		contextAfter: Fc(t.contextAfter, 200, 8e3, Nc.contextAfter),
-		responseLength: Fc(t.responseLength, 0, 32e3, Nc.responseLength),
-		systemPrompt: typeof t.systemPrompt == "string" && t.systemPrompt.trim() ? t.systemPrompt : Nc.systemPrompt,
-		markInsertionsOnExport: !!t.markInsertionsOnExport
+		contextBefore: Lc(t.contextBefore, 200, 8e3, Fc.contextBefore),
+		contextAfter: Lc(t.contextAfter, 200, 8e3, Fc.contextAfter),
+		responseLength: Lc(t.responseLength, 0, 32e3, Fc.responseLength),
+		systemPrompt: typeof t.systemPrompt == "string" && t.systemPrompt.trim() ? t.systemPrompt : Fc.systemPrompt,
+		markInsertionsOnExport: !!t.markInsertionsOnExport,
+		applyCurrentPreset: typeof t.applyCurrentPreset == "boolean" ? t.applyCurrentPreset : Fc.applyCurrentPreset
 	};
 }
-function Lc(e) {
-	if (!Pc(e) || typeof e.id != "string" || typeof e.title != "string") return null;
+function zc(e) {
+	if (!Ic(e) || typeof e.id != "string" || typeof e.title != "string") return null;
 	let t = (e) => typeof e == "number" && Number.isFinite(e) ? e : 0;
 	return {
 		id: e.id,
@@ -3833,23 +3880,23 @@ function Lc(e) {
 		updatedAt: t(e.updatedAt)
 	};
 }
-function Rc(e) {
-	return !Pc(e) || !Array.isArray(e.novels) ? [] : e.novels.map((e) => Lc(e)).filter((e) => e !== null);
+function Bc(e) {
+	return !Ic(e) || !Array.isArray(e.novels) ? [] : e.novels.map((e) => zc(e)).filter((e) => e !== null);
 }
-function zc(e) {
-	let t = e.getExtensionStore(), n = Dc, r = Promise.resolve(), i = (e) => {
+function Vc(e) {
+	let t = e.getExtensionStore(), n = kc, r = Promise.resolve(), i = (e) => {
 		let t = r.then(e, e);
 		return r = t.then(() => void 0, () => void 0), t;
 	}, a = async () => {
 		let e = await t.tryGetJson({
 			namespace: n,
-			table: Oc,
-			key: Ac
+			table: Ac,
+			key: Mc
 		});
-		if (e.found) return Rc(e.value);
+		if (e.found) return Bc(e.value);
 		let r = await t.listKeys({
 			namespace: n,
-			table: kc
+			table: jc
 		}), i = [];
 		for (let e of r) {
 			let t = await s(e);
@@ -3860,14 +3907,14 @@ function zc(e) {
 		let r = e.slice().sort((e, t) => t.updatedAt - e.updatedAt);
 		await t.setJson({
 			namespace: n,
-			table: Oc,
-			key: Ac,
+			table: Ac,
+			key: Mc,
 			value: { novels: r }
 		});
 	}, s = async (e) => {
 		let r = await t.tryGetJson({
 			namespace: n,
-			table: kc,
+			table: jc,
 			key: e
 		});
 		return r.found ? dc(r.value) : null;
@@ -3881,7 +3928,7 @@ function zc(e) {
 		saveNovel: (e) => i(async () => {
 			await t.setJson({
 				namespace: n,
-				table: kc,
+				table: jc,
 				key: e.id,
 				value: e
 			});
@@ -3891,24 +3938,24 @@ function zc(e) {
 		deleteNovel: (e) => i(async () => {
 			await t.deleteJson({
 				namespace: n,
-				table: kc,
+				table: jc,
 				key: e
 			}), await o((await a()).filter((t) => t.id !== e));
 		}),
 		loadSettings: () => i(async () => {
 			let e = await t.tryGetJson({
 				namespace: n,
-				table: Oc,
-				key: jc
+				table: Ac,
+				key: Nc
 			});
-			return Ic(e.found ? e.value : null);
+			return Rc(e.found ? e.value : null);
 		}),
 		saveSettings: (e) => i(async () => {
 			await t.setJson({
 				namespace: n,
-				table: Oc,
-				key: jc,
-				value: Ic(e)
+				table: Ac,
+				key: Nc,
+				value: Rc(e)
 			});
 		}),
 		exportBackup: () => i(async () => {
@@ -3919,19 +3966,19 @@ function zc(e) {
 			}
 			let i = await t.tryGetJson({
 				namespace: n,
-				table: Oc,
-				key: jc
+				table: Ac,
+				key: Nc
 			});
 			return {
-				format: Mc,
+				format: Pc,
 				version: 1,
 				exportedAt: Date.now(),
-				settings: Ic(i.found ? i.value : null),
+				settings: Rc(i.found ? i.value : null),
 				novels: r
 			};
 		}),
 		importBackup: (e) => i(async () => {
-			if (!Pc(e) || !Array.isArray(e.novels)) throw Error("不是小说加料器的备份文件（缺少 novels 列表）。");
+			if (!Ic(e) || !Array.isArray(e.novels)) throw Error("不是小说加料器的备份文件（缺少 novels 列表）。");
 			if (e.format !== void 0 && e.format !== "novel-spice-backup") throw Error("不是小说加料器的备份文件（format 不匹配）。");
 			let r = [];
 			for (let t of e.novels) {
@@ -3942,7 +3989,7 @@ function zc(e) {
 			let i = await a();
 			for (let e of r) await t.setJson({
 				namespace: n,
-				table: kc,
+				table: jc,
 				key: e.id,
 				value: e
 			});
@@ -3950,10 +3997,10 @@ function zc(e) {
 			for (let e of r) c.push(uc(e));
 			await o(c);
 			let l = null;
-			return e.settings !== void 0 && (l = Ic(e.settings), await t.setJson({
+			return e.settings !== void 0 && (l = Rc(e.settings), await t.setJson({
 				namespace: n,
-				table: Oc,
-				key: jc,
+				table: Ac,
+				key: Nc,
 				value: l
 			})), {
 				novels: r,
@@ -3964,25 +4011,25 @@ function zc(e) {
 }
 //#endregion
 //#region src/features/novel-spice/download.ts
-function Bc(e = /* @__PURE__ */ new Date()) {
+function Hc(e = /* @__PURE__ */ new Date()) {
 	let t = (e) => String(e).padStart(2, "0");
 	return `${e.getFullYear()}${t(e.getMonth() + 1)}${t(e.getDate())}-${t(e.getHours())}${t(e.getMinutes())}`;
 }
-function Vc(e, t = "novel") {
+function Uc(e, t = "novel") {
 	return e.replace(/[\\/:*?"<>|]/g, "_").replace(/[\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80) || t;
 }
-function Hc(e, t, n = "text/plain;charset=utf-8") {
+function Wc(e, t, n = "text/plain;charset=utf-8") {
 	let r = new Blob([t], { type: n }), i = URL.createObjectURL(r), a = document.createElement("a");
 	a.href = i, a.download = e, a.rel = "noopener", a.style.display = "none", document.body.appendChild(a), a.click(), a.remove(), window.setTimeout(() => URL.revokeObjectURL(i), 6e4);
 }
-function Uc(e, t) {
+function Gc(e, t) {
 	try {
 		return new TextDecoder(t, { fatal: !0 }).decode(e);
 	} catch {
 		return null;
 	}
 }
-async function Wc(e) {
+async function Kc(e) {
 	let t = await e.arrayBuffer(), n = new Uint8Array(t);
 	if (n.length >= 2 && n[0] === 255 && n[1] === 254) return {
 		text: new TextDecoder("utf-16le").decode(t),
@@ -4004,13 +4051,13 @@ async function Wc(e) {
 			encoding: "utf-16be"
 		};
 	}
-	let r = Uc(t, "utf-8");
+	let r = Gc(t, "utf-8");
 	if (r !== null) return {
 		text: r,
 		encoding: "utf-8"
 	};
 	for (let e of ["gb18030", "big5"]) {
-		let n = Uc(t, e);
+		let n = Gc(t, e);
 		if (n !== null && !n.includes("�")) return {
 			text: n,
 			encoding: e
@@ -4023,13 +4070,13 @@ async function Wc(e) {
 }
 //#endregion
 //#region src/features/novel-spice/controller.ts
-function Gc(e) {
+function qc(e) {
 	return e instanceof Error && e.message ? e.message : typeof e == "string" && e ? e : "发生了未知错误。";
 }
-function Kc(e, t, n = !1) {
+function Jc(e, t, n = !1) {
 	return e.length <= t ? e : n ? e.slice(e.length - t) : e.slice(0, t);
 }
-function qc(e) {
+function Yc(e) {
 	let t = /* @__PURE__ */ Pt({
 		ready: !1,
 		initError: null,
@@ -4038,13 +4085,13 @@ function qc(e) {
 		activeNovel: null,
 		activeChapterId: null,
 		view: "shelf",
-		settings: { ...Nc },
+		settings: { ...Fc },
 		settingsDraft: null,
 		dialog: null,
 		pendingDeleteNovel: null,
 		pendingDataImport: null,
 		toast: null
-	}), n = null, r = null, i = 0, a = () => (n ||= zc(e.host), n), o = () => {
+	}), n = null, r = null, i = 0, a = () => (n ||= Vc(e.host), n), o = () => {
 		r &&= (clearTimeout(r), null), t.toast = null;
 	}, s = (e, n = "info") => {
 		o(), i += 1, t.toast = {
@@ -4060,7 +4107,7 @@ function qc(e) {
 			try {
 				await n();
 			} catch (e) {
-				s(Gc(e), "error");
+				s(qc(e), "error");
 			} finally {
 				t.busyLabel = null;
 			}
@@ -4078,8 +4125,8 @@ function qc(e) {
 			excludeInsertionId: i
 		});
 		return {
-			before: Kc(a.before, 360, !0),
-			after: Kc(a.after, 260),
+			before: Jc(a.before, 360, !0),
+			after: Jc(a.after, 260),
 			percent: a.percent,
 			paragraphIndex: a.paragraphIndex,
 			paragraphCount: a.paragraphCount
@@ -4097,11 +4144,11 @@ function qc(e) {
 		state: t,
 		async activate() {
 			if (!t.ready) try {
-				n = zc(e.host);
+				n = Vc(e.host);
 				let [r, i] = await Promise.all([n.loadSettings(), n.loadIndex()]);
 				t.settings = r, t.novels = i, t.ready = !0, t.initError = null;
 			} catch (e) {
-				t.initError = Gc(e);
+				t.initError = qc(e);
 			}
 		},
 		async deactivate() {
@@ -4110,7 +4157,7 @@ function qc(e) {
 		async importNovelFile(e) {
 			await c("正在导入小说…", async () => {
 				if (e.size > 50 * 1024 * 1024) throw Error("文件超过 50 MB，暂不支持导入这么大的小说。");
-				let n = await Wc(e);
+				let n = await Kc(e);
 				if (!n.text.trim()) throw Error("文件内容为空。");
 				let r = Sc(n.text, e.name), i = await a().saveNovel(r);
 				t.novels = [i, ...t.novels.filter((e) => e.id !== i.id)].sort((e, t) => t.updatedAt - e.updatedAt), m(r);
@@ -4144,20 +4191,20 @@ function qc(e) {
 			await c("正在导出小说…", async () => {
 				let n = await h(e);
 				if (!n) throw Error("没有找到这本小说。");
-				let r = Cc(n, { markInsertions: t.settings.markInsertionsOnExport }), i = `${Vc(n.title)}.txt`;
-				Hc(i, r, "text/plain;charset=utf-8"), s(`已导出 ${i}`, "success");
+				let r = Cc(n, { markInsertions: t.settings.markInsertionsOnExport }), i = `${Uc(n.title)}.txt`;
+				Wc(i, r, "text/plain;charset=utf-8"), s(`已导出 ${i}`, "success");
 			});
 		},
 		async exportAllData() {
 			await c("正在打包数据…", async () => {
 				let e = await a().exportBackup(), t = JSON.stringify(e, null, 2);
-				Hc(`novel-spice-backup-${Bc()}.json`, t, "application/json;charset=utf-8"), s(`已导出 ${e.novels.length} 本小说与设置的备份`, "success");
+				Wc(`novel-spice-backup-${Hc()}.json`, t, "application/json;charset=utf-8"), s(`已导出 ${e.novels.length} 本小说与设置的备份`, "success");
 			});
 		},
 		async requestDataImport(e) {
 			try {
 				if (e.size > 100 * 1024 * 1024) throw Error("备份文件超过 100 MB，无法导入。");
-				let n = await Wc(e), r;
+				let n = await Kc(e), r;
 				try {
 					r = JSON.parse(n.text);
 				} catch {
@@ -4172,7 +4219,7 @@ function qc(e) {
 					hasSettings: i.settings !== void 0
 				};
 			} catch (e) {
-				s(Gc(e), "error");
+				s(qc(e), "error");
 			}
 		},
 		cancelDataImport() {
@@ -4267,7 +4314,7 @@ function qc(e) {
 			}
 			r.isGenerating = !0, r.error = null;
 			try {
-				let o = d(), s = o ? o.order : rc(a), c = Tc({
+				let o = d(), s = o ? o.order : rc(a), c = Oc(Tc({
 					novel: i,
 					chapter: a,
 					anchor: r.target.anchor,
@@ -4280,7 +4327,7 @@ function qc(e) {
 					contextBefore: t.settings.contextBefore,
 					contextAfter: t.settings.contextAfter,
 					systemPrompt: t.settings.systemPrompt
-				}), l = Ec(await e.host.generateText({
+				}), t.settings.applyCurrentPreset ? e.host.getCurrentPresetSnapshot() : null), l = Ec(await e.host.generateText({
 					systemPrompt: c.systemPrompt,
 					prompt: c.prompt,
 					responseLength: t.settings.responseLength
@@ -4288,7 +4335,7 @@ function qc(e) {
 				if (!l) throw Error("AI 返回内容为空，请重试。");
 				r.draft.trim() && r.draftHistory.push(r.draft), r.draft = l, r.feedback = "", r.rounds += 1;
 			} catch (e) {
-				r.error = Gc(e);
+				r.error = qc(e);
 			} finally {
 				t.dialog === r && (r.isGenerating = !1);
 			}
@@ -4325,7 +4372,7 @@ function qc(e) {
 				});
 				await p(), t.dialog = null, s(a ? "已保存修改" : "已插入加料", "success");
 			} catch (t) {
-				o && c !== void 0 && l !== void 0 ? (o.content = c, o.updatedAt = l) : f && (r.insertions = r.insertions.filter((e) => e.id !== f)), e.error = Gc(t);
+				o && c !== void 0 && l !== void 0 ? (o.content = c, o.updatedAt = l) : f && (r.insertions = r.insertions.filter((e) => e.id !== f)), e.error = qc(t);
 			} finally {
 				t.busyLabel = null;
 			}
@@ -4338,7 +4385,7 @@ function qc(e) {
 			try {
 				n.insertions = n.insertions.filter((e) => e.id !== r.id), await p(), t.dialog = null, s("已删除这条加料", "success");
 			} catch (t) {
-				n.insertions = i, e.error = Gc(t);
+				n.insertions = i, e.error = qc(t);
 			} finally {
 				t.busyLabel = null;
 			}
@@ -4350,12 +4397,12 @@ function qc(e) {
 			t.settingsDraft = null;
 		},
 		resetSettingsDraft() {
-			t.settingsDraft = { ...Nc };
+			t.settingsDraft = { ...Fc };
 		},
 		async saveSettings() {
 			let e = t.settingsDraft;
 			e && await c("正在保存设置…", async () => {
-				let n = Ic(e);
+				let n = Rc(e);
 				await a().saveSettings(n), t.settings = n, t.settingsDraft = null, s("设置已保存", "success");
 			});
 		},
@@ -4367,13 +4414,13 @@ function qc(e) {
 }
 //#endregion
 //#region src/features/novel-spice/components/NovelShelf.vue?vue&type=script&setup=true&lang.ts
-var Jc = { class: "ns-shelf" }, Yc = { class: "ns-shelf-header" }, Xc = { class: "ns-shelf-actions" }, Zc = {
+var Xc = { class: "ns-shelf" }, Zc = { class: "ns-shelf-header" }, Qc = { class: "ns-shelf-actions" }, $c = {
 	key: 0,
 	class: "ns-empty"
-}, Qc = {
+}, el = {
 	key: 1,
 	class: "ns-book-list"
-}, $c = ["onClick"], el = { class: "ns-book-title" }, tl = { class: "ns-book-meta" }, nl = { class: "ns-book-meta" }, rl = { class: "ns-book-actions" }, il = ["onClick"], al = ["onClick"], ol = /* @__PURE__ */ Vs(/* @__PURE__ */ dr({
+}, tl = ["onClick"], nl = { class: "ns-book-title" }, rl = { class: "ns-book-meta" }, il = { class: "ns-book-meta" }, al = { class: "ns-book-actions" }, ol = ["onClick"], sl = ["onClick"], cl = /* @__PURE__ */ Vs(/* @__PURE__ */ dr({
 	__name: "NovelShelf",
 	props: { controller: {} },
 	setup(e) {
@@ -4393,9 +4440,9 @@ var Jc = { class: "ns-shelf" }, Yc = { class: "ns-shelf-header" }, Xc = { class:
 		function s(e) {
 			return e >= 1e4 ? `${(e / 1e4).toFixed(1)} 万` : String(e);
 		}
-		return (t, c) => (G(), K("div", Jc, [q("header", Yc, [
+		return (t, c) => (G(), K("div", Xc, [q("header", Zc, [
 			c[5] ||= q("div", { class: "ns-shelf-heading" }, [q("h2", null, "小说书架"), q("p", null, "上传 TXT / MD 小说，在任意位置调用酒馆 AI 加料")], -1),
-			q("div", Xc, [
+			q("div", Qc, [
 				q("button", {
 					class: "ns-btn ns-btn--primary",
 					onClick: c[0] ||= (e) => n.value?.click()
@@ -4429,7 +4476,7 @@ var Jc = { class: "ns-shelf" }, Yc = { class: "ns-shelf-header" }, Xc = { class:
 				accept: ".json,application/json",
 				onChange: a
 			}, null, 544)
-		]), e.controller.state.novels.length === 0 ? (G(), K("div", Zc, [
+		]), e.controller.state.novels.length === 0 ? (G(), K("div", $c, [
 			c[6] ||= q("div", { class: "ns-empty-icon" }, "📖", -1),
 			c[7] ||= q("p", { class: "ns-empty-title" }, "还没有小说", -1),
 			c[8] ||= q("p", { class: "ns-empty-desc" }, [
@@ -4441,34 +4488,34 @@ var Jc = { class: "ns-shelf" }, Yc = { class: "ns-shelf-header" }, Xc = { class:
 				class: "ns-btn ns-btn--primary",
 				onClick: c[4] ||= (e) => n.value?.click()
 			}, "导入第一本小说")
-		])) : (G(), K("ul", Qc, [(G(!0), K(H, null, Br(e.controller.state.novels, (t) => (G(), K("li", {
+		])) : (G(), K("ul", el, [(G(!0), K(H, null, Br(e.controller.state.novels, (t) => (G(), K("li", {
 			key: t.id,
 			class: "ns-book-card"
 		}, [q("button", {
 			class: "ns-book-main",
 			onClick: (n) => e.controller.openNovel(t.id)
 		}, [
-			q("span", el, j(t.title), 1),
-			q("span", tl, j(t.chapterCount) + " 章 · " + j(s(t.wordCount)) + " 字 · " + j(t.enrichmentCount > 0 ? `加料 ${t.enrichmentCount} 处` : "尚未加料"), 1),
-			q("span", nl, "最近编辑 " + j(o(t.updatedAt)), 1)
-		], 8, $c), q("div", rl, [q("button", {
+			q("span", nl, j(t.title), 1),
+			q("span", rl, j(t.chapterCount) + " 章 · " + j(s(t.wordCount)) + " 字 · " + j(t.enrichmentCount > 0 ? `加料 ${t.enrichmentCount} 处` : "尚未加料"), 1),
+			q("span", il, "最近编辑 " + j(o(t.updatedAt)), 1)
+		], 8, tl), q("div", al, [q("button", {
 			class: "ns-btn ns-btn--small",
 			onClick: (n) => e.controller.exportNovel(t.id)
-		}, "导出 TXT", 8, il), q("button", {
+		}, "导出 TXT", 8, ol), q("button", {
 			class: "ns-btn ns-btn--small ns-btn--danger",
 			onClick: (n) => e.controller.requestDeleteNovel(t.id)
-		}, " 删除 ", 8, al)])]))), 128))]))]));
+		}, " 删除 ", 8, sl)])]))), 128))]))]));
 	}
-}), [["__scopeId", "data-v-ccfe4da2"]]), sl = { class: "ns-reader" }, cl = { class: "ns-reader-head" }, ll = { class: "ns-reader-top" }, ul = ["title"], dl = { class: "ns-reader-top-actions" }, fl = { class: "ns-reader-tools" }, pl = ["disabled"], ml = ["value"], hl = ["value"], gl = ["disabled"], _l = { class: "ns-chapter-title" }, vl = { class: "ns-chapter-meta-row" }, yl = { class: "ns-chapter-info" }, bl = {
+}), [["__scopeId", "data-v-ccfe4da2"]]), ll = { class: "ns-reader" }, ul = { class: "ns-reader-head" }, dl = { class: "ns-reader-top" }, fl = ["title"], pl = { class: "ns-reader-top-actions" }, ml = { class: "ns-reader-tools" }, hl = ["disabled"], gl = ["value"], _l = ["value"], vl = ["disabled"], yl = { class: "ns-chapter-title" }, bl = { class: "ns-chapter-meta-row" }, xl = { class: "ns-chapter-info" }, Sl = {
 	key: 0,
 	class: "ns-block-text"
-}, xl = ["data-orig-start"], Sl = ["onClick"], Cl = ["onClick", "onKeydown"], wl = { class: "ns-insert-time" }, Tl = { class: "ns-insert-content" }, El = { class: "ns-chapter-end" }, Dl = ["disabled"], Ol = ["disabled"], kl = {
+}, Cl = ["data-orig-start"], wl = ["onClick"], Tl = ["onClick", "onKeydown"], El = { class: "ns-insert-time" }, Dl = { class: "ns-insert-content" }, Ol = { class: "ns-chapter-end" }, kl = ["disabled"], Al = ["disabled"], jl = {
 	key: 0,
 	class: "ns-selection-bar"
-}, Al = { class: "ns-selection-preview" }, jl = {
+}, Ml = { class: "ns-selection-preview" }, Nl = {
 	key: 1,
 	class: "ns-reader-missing"
-}, Ml = /* @__PURE__ */ Vs(/* @__PURE__ */ dr({
+}, Pl = /* @__PURE__ */ Vs(/* @__PURE__ */ dr({
 	__name: "NovelReader",
 	props: { controller: {} },
 	setup(e) {
@@ -4538,8 +4585,8 @@ var Jc = { class: "ns-shelf" }, Yc = { class: "ns-shelf-header" }, Xc = { class:
 			let t = e.replace(/\s+/g, " ").trim();
 			return t.length > 24 ? `${t.slice(0, 24)}…` : t;
 		}
-		return (t, u) => (G(), K("div", sl, [n.value && r.value ? (G(), K(H, { key: 0 }, [
-			q("header", cl, [q("div", ll, [
+		return (t, u) => (G(), K("div", ll, [n.value && r.value ? (G(), K(H, { key: 0 }, [
+			q("header", ul, [q("div", dl, [
 				q("button", {
 					class: "ns-btn ns-btn--small",
 					onClick: u[0] ||= (t) => e.controller.closeNovel()
@@ -4547,20 +4594,20 @@ var Jc = { class: "ns-shelf" }, Yc = { class: "ns-shelf-header" }, Xc = { class:
 				q("div", {
 					class: "ns-reader-book",
 					title: n.value.title
-				}, j(n.value.title), 9, ul),
-				q("div", dl, [q("button", {
+				}, j(n.value.title), 9, fl),
+				q("div", pl, [q("button", {
 					class: "ns-btn ns-btn--small",
 					onClick: u[1] ||= (t) => e.controller.exportNovel(n.value.id)
 				}, "导出"), q("button", {
 					class: "ns-btn ns-btn--small",
 					onClick: u[2] ||= (t) => e.controller.openSettings()
 				}, "设置")])
-			]), q("div", fl, [
+			]), q("div", ml, [
 				q("button", {
 					class: "ns-btn ns-btn--small",
 					disabled: i.value <= 0,
 					onClick: u[3] ||= (t) => e.controller.goAdjacentChapter(-1)
-				}, " 上一章 ", 8, pl),
+				}, " 上一章 ", 8, hl),
 				q("select", {
 					class: "ns-chapter-select",
 					value: r.value.id,
@@ -4568,12 +4615,12 @@ var Jc = { class: "ns-shelf" }, Yc = { class: "ns-shelf-header" }, Xc = { class:
 				}, [(G(!0), K(H, null, Br(n.value.chapters, (e, t) => (G(), K("option", {
 					key: e.id,
 					value: e.id
-				}, j(t + 1) + ". " + j(e.title), 9, hl))), 128))], 40, ml),
+				}, j(t + 1) + ". " + j(e.title), 9, _l))), 128))], 40, gl),
 				q("button", {
 					class: "ns-btn ns-btn--small",
 					disabled: i.value >= n.value.chapters.length - 1,
 					onClick: u[4] ||= (t) => e.controller.goAdjacentChapter(1)
-				}, " 下一章 ", 8, gl)
+				}, " 下一章 ", 8, vl)
 			])]),
 			q("div", {
 				ref_key: "scrollRef",
@@ -4584,20 +4631,20 @@ var Jc = { class: "ns-shelf" }, Yc = { class: "ns-shelf-header" }, Xc = { class:
 				ref: s,
 				class: "ns-article"
 			}, [
-				q("h3", _l, j(r.value.title), 1),
-				q("div", vl, [q("p", yl, " 第 " + j(i.value + 1) + " / " + j(n.value.chapters.length) + " 章 · " + j(o.value) + " 字 · 加料 " + j(r.value.insertions.length) + " 处 ", 1), q("button", {
+				q("h3", yl, j(r.value.title), 1),
+				q("div", bl, [q("p", xl, " 第 " + j(i.value + 1) + " / " + j(n.value.chapters.length) + " 章 · " + j(o.value) + " 字 · 加料 " + j(r.value.insertions.length) + " 处 ", 1), q("button", {
 					class: "ns-btn ns-btn--small",
 					onClick: u[5] ||= (e) => p(0)
 				}, "＋ 开头加料")]),
 				u[12] ||= q("p", { class: "ns-read-tip" }, " 点段落末尾的「＋加料」可在该处插入；长按或拖选文字后，点底部按钮可针对选中处加料。 点已有的加料块可以再次编辑或让 AI 优化。 ", -1),
-				(G(!0), K(H, null, Br(a.value, (t) => (G(), K(H, { key: t.key }, [t.kind === "text" ? (G(), K("div", bl, [q("p", {
+				(G(!0), K(H, null, Br(a.value, (t) => (G(), K(H, { key: t.key }, [t.kind === "text" ? (G(), K("div", Sl, [q("p", {
 					class: A(["ns-para", { "ns-para--continuation": t.continuation }]),
 					"data-orig-start": t.origStart
-				}, j(t.text), 11, xl), q("button", {
+				}, j(t.text), 11, Cl), q("button", {
 					class: "ns-inline-plus",
 					title: "在此处加料",
 					onClick: (e) => p(t.anchorAfter)
-				}, " ＋加料 ", 8, Sl)])) : (G(), K("div", {
+				}, " ＋加料 ", 8, wl)])) : (G(), K("div", {
 					key: 1,
 					class: "ns-insert-block",
 					role: "button",
@@ -4606,58 +4653,61 @@ var Jc = { class: "ns-shelf" }, Yc = { class: "ns-shelf-header" }, Xc = { class:
 					onKeydown: gs((n) => e.controller.openEditDialog(t.insertion.id), ["enter"])
 				}, [
 					u[10] ||= q("span", { class: "ns-insert-tag" }, "✦ 加料", -1),
-					q("span", wl, j(_(t.insertion.updatedAt)), 1),
+					q("span", El, j(_(t.insertion.updatedAt)), 1),
 					u[11] ||= q("span", { class: "ns-insert-edit" }, "编辑 / 优化", -1),
-					q("p", Tl, j(t.insertion.content), 1)
-				], 40, Cl))], 64))), 128)),
-				q("div", El, [q("button", {
+					q("p", Dl, j(t.insertion.content), 1)
+				], 40, Tl))], 64))), 128)),
+				q("div", Ol, [q("button", {
 					class: "ns-btn",
 					disabled: i.value <= 0,
 					onClick: u[6] ||= (t) => e.controller.goAdjacentChapter(-1)
-				}, " 上一章 ", 8, Dl), q("button", {
+				}, " 上一章 ", 8, kl), q("button", {
 					class: "ns-btn",
 					disabled: i.value >= n.value.chapters.length - 1,
 					onClick: u[7] ||= (t) => e.controller.goAdjacentChapter(1)
-				}, " 下一章 ", 8, Ol)])
+				}, " 下一章 ", 8, Al)])
 			], 512)], 512),
-			l.value ? (G(), K("div", kl, [q("button", {
+			l.value ? (G(), K("div", jl, [q("button", {
 				class: "ns-selection-main",
 				onClick: m
-			}, [u[13] ||= q("span", { class: "ns-selection-label" }, "对所选文字加料", -1), q("span", Al, j(v(l.value.text)), 1)]), q("button", {
+			}, [u[13] ||= q("span", { class: "ns-selection-label" }, "对所选文字加料", -1), q("span", Ml, j(v(l.value.text)), 1)]), q("button", {
 				class: "ns-selection-close",
 				"aria-label": "取消选择",
 				onClick: u[8] ||= (e) => l.value = null
 			}, "✕")])) : Y("", !0)
-		], 64)) : d() ? (G(), K("div", jl, [u[14] ||= q("p", null, "这本小说还没有章节内容。", -1), q("button", {
+		], 64)) : d() ? (G(), K("div", Nl, [u[14] ||= q("p", null, "这本小说还没有章节内容。", -1), q("button", {
 			class: "ns-btn",
 			onClick: u[9] ||= (t) => e.controller.closeNovel()
 		}, "返回书架")])) : Y("", !0)]));
 	}
-}), [["__scopeId", "data-v-b8e7dc37"]]), Nl = { class: "ns-modal ns-enrich" }, Pl = { class: "ns-modal-head" }, Fl = { class: "ns-enrich-title" }, Il = { class: "ns-modal-sub" }, Ll = ["disabled"], Rl = { class: "ns-modal-body" }, zl = { class: "ns-location" }, Bl = { class: "ns-location-row" }, Vl = { class: "ns-location-text" }, Hl = {
+}), [["__scopeId", "data-v-b8e7dc37"]]), Fl = { class: "ns-modal ns-enrich" }, Il = { class: "ns-modal-head" }, Ll = { class: "ns-enrich-title" }, Rl = { class: "ns-modal-sub" }, zl = ["disabled"], Bl = { class: "ns-modal-body" }, Vl = { class: "ns-location" }, Hl = { class: "ns-location-row" }, Ul = { class: "ns-location-text" }, Wl = {
 	key: 0,
 	class: "ns-selected-text"
-}, Ul = { class: "ns-context-details" }, Wl = { class: "ns-context-grid" }, Gl = { class: "ns-context-text" }, Kl = { class: "ns-context-text" }, ql = ["disabled"], Jl = { class: "ns-chips" }, Yl = ["disabled", "onClick"], Xl = {
+}, Gl = { class: "ns-context-details" }, Kl = { class: "ns-context-grid" }, ql = { class: "ns-context-text" }, Jl = { class: "ns-context-text" }, Yl = ["disabled"], Xl = { class: "ns-chips" }, Zl = ["disabled", "onClick"], Ql = {
 	key: 0,
 	class: "ns-hint-line"
-}, Zl = {
+}, $l = {
 	key: 0,
 	class: "ns-generate-block"
-}, Ql = ["disabled"], $l = ["disabled"], eu = {
+}, eu = ["disabled"], tu = {
+	key: 0,
+	class: "ns-preset-hint"
+}, nu = ["disabled"], ru = {
 	key: 1,
 	class: "ns-draft-section"
-}, tu = { class: "ns-draft-head" }, nu = {
+}, iu = { class: "ns-draft-head" }, au = {
 	key: 0,
 	class: "ns-rounds"
-}, ru = ["disabled"], iu = { class: "ns-feedback" }, au = ["disabled"], ou = { class: "ns-draft-actions" }, su = ["disabled"], cu = ["disabled"], lu = ["disabled"], uu = {
+}, ou = ["disabled"], su = { class: "ns-feedback" }, cu = ["disabled"], lu = { class: "ns-draft-actions" }, uu = ["disabled"], du = ["disabled"], fu = ["disabled"], pu = {
 	key: 0,
 	class: "ns-generating-hint"
-}, du = {
+}, mu = {
 	key: 2,
 	class: "ns-error"
-}, fu = { class: "ns-modal-foot" }, pu = ["disabled"], mu = ["disabled"], hu = ["disabled"], gu = {
+}, hu = { class: "ns-modal-foot" }, gu = ["disabled"], _u = ["disabled"], vu = ["disabled"], yu = {
 	key: 0,
 	class: "ns-subconfirm"
-}, _u = { class: "ns-subconfirm-card" }, vu = { class: "ns-subconfirm-actions" }, yu = /* @__PURE__ */ Vs(/* @__PURE__ */ dr({
+}, bu = { class: "ns-subconfirm-card" }, xu = { class: "ns-subconfirm-actions" }, Su = /* @__PURE__ */ Vs(/* @__PURE__ */ dr({
 	__name: "EnrichmentDialog",
 	props: { controller: {} },
 	setup(e) {
@@ -4705,18 +4755,18 @@ var Jc = { class: "ns-shelf" }, Yc = { class: "ns-shelf-header" }, Xc = { class:
 		return (t, s) => (G(), K("div", {
 			class: "ns-modal-backdrop",
 			onClick: ms(d, ["self"])
-		}, [q("div", Nl, [
-			q("header", Pl, [q("div", Fl, [q("h3", null, j(a.value ? "编辑加料" : "在这里加料"), 1), q("p", Il, "《" + j(r.value) + "》 · " + j(i.value), 1)]), q("button", {
+		}, [q("div", Fl, [
+			q("header", Il, [q("div", Ll, [q("h3", null, j(a.value ? "编辑加料" : "在这里加料"), 1), q("p", Rl, "《" + j(r.value) + "》 · " + j(i.value), 1)]), q("button", {
 				class: "ns-modal-close",
 				"aria-label": "关闭",
 				disabled: n.value.isGenerating,
 				onClick: d
-			}, " ✕ ", 8, Ll)]),
-			q("div", Rl, [
-				q("section", zl, [
-					q("div", Bl, [s[6] ||= q("span", { class: "ns-label" }, "插入位置", -1), q("span", Vl, " 第 " + j(n.value.context.paragraphIndex) + " 段附近 · 约全文 " + j(n.value.context.percent) + "% ", 1)]),
-					n.value.target.selectedText ? (G(), K("div", Hl, [s[7] ||= q("span", { class: "ns-label" }, "你选中的原文片段", -1), q("p", null, j(n.value.target.selectedText), 1)])) : Y("", !0),
-					q("details", Ul, [s[10] ||= q("summary", null, "查看插入点上下文", -1), q("div", Wl, [q("div", null, [s[8] ||= q("span", { class: "ns-label" }, "前文", -1), q("pre", Gl, j(n.value.context.before || "（无）"), 1)]), q("div", null, [s[9] ||= q("span", { class: "ns-label" }, "后文", -1), q("pre", Kl, j(n.value.context.after || "（无）"), 1)])])])
+			}, " ✕ ", 8, zl)]),
+			q("div", Bl, [
+				q("section", Vl, [
+					q("div", Hl, [s[6] ||= q("span", { class: "ns-label" }, "插入位置", -1), q("span", Ul, " 第 " + j(n.value.context.paragraphIndex) + " 段附近 · 约全文 " + j(n.value.context.percent) + "% ", 1)]),
+					n.value.target.selectedText ? (G(), K("div", Wl, [s[7] ||= q("span", { class: "ns-label" }, "你选中的原文片段", -1), q("p", null, j(n.value.target.selectedText), 1)])) : Y("", !0),
+					q("details", Gl, [s[10] ||= q("summary", null, "查看插入点上下文", -1), q("div", Kl, [q("div", null, [s[8] ||= q("span", { class: "ns-label" }, "前文", -1), q("pre", ql, j(n.value.context.before || "（无）"), 1)]), q("div", null, [s[9] ||= q("span", { class: "ns-label" }, "后文", -1), q("pre", Jl, j(n.value.context.after || "（无）"), 1)])])])
 				]),
 				q("section", null, [
 					s[11] ||= q("label", {
@@ -4730,20 +4780,20 @@ var Jc = { class: "ns-shelf" }, Yc = { class: "ns-shelf-header" }, Xc = { class:
 						rows: "3",
 						placeholder: "例如：在这里加入一段女主发现信件后的心理活动，语气克制，带一点不安。",
 						disabled: n.value.isGenerating
-					}, null, 8, ql), [[ss, n.value.instruction]]),
-					q("div", Jl, [(G(), K(H, null, Br(u, (t) => q("button", {
+					}, null, 8, Yl), [[ss, n.value.instruction]]),
+					q("div", Xl, [(G(), K(H, null, Br(u, (t) => q("button", {
 						key: t,
 						class: "ns-chip",
 						disabled: n.value.isGenerating,
 						onClick: (n) => e.controller.appendInstruction(t)
-					}, j(t), 9, Yl)), 64))]),
-					a.value ? (G(), K("p", Xl, " 可以不填要求，直接让 AI 优化现有内容；也可以先写要求再点「重新生成」。 ")) : Y("", !0)
+					}, j(t), 9, Zl)), 64))]),
+					a.value ? (G(), K("p", Ql, " 可以不填要求，直接让 AI 优化现有内容；也可以先写要求再点「重新生成」。 ")) : Y("", !0)
 				]),
-				o.value ? (G(), K("section", eu, [
-					q("div", tu, [s[12] ||= q("label", {
+				o.value ? (G(), K("section", ru, [
+					q("div", iu, [s[12] ||= q("label", {
 						class: "ns-label",
 						for: "ns-draft"
-					}, "加料内容（可以直接手动修改）", -1), n.value.rounds > 0 ? (G(), K("span", nu, "已完成 " + j(n.value.rounds) + " 轮 AI", 1)) : Y("", !0)]),
+					}, "加料内容（可以直接手动修改）", -1), n.value.rounds > 0 ? (G(), K("span", au, "已完成 " + j(n.value.rounds) + " 轮 AI", 1)) : Y("", !0)]),
 					Dn(q("textarea", {
 						id: "ns-draft",
 						"onUpdate:modelValue": s[2] ||= (e) => n.value.draft = e,
@@ -4751,8 +4801,8 @@ var Jc = { class: "ns-shelf" }, Yc = { class: "ns-shelf-header" }, Xc = { class:
 						rows: "8",
 						placeholder: "直接在这里写要插入的正文…",
 						disabled: n.value.isGenerating
-					}, null, 8, ru), [[ss, n.value.draft]]),
-					q("div", iu, [s[13] ||= q("label", {
+					}, null, 8, ou), [[ss, n.value.draft]]),
+					q("div", su, [s[13] ||= q("label", {
 						class: "ns-label",
 						for: "ns-feedback"
 					}, "优化方向（可选）", -1), Dn(q("textarea", {
@@ -4762,59 +4812,63 @@ var Jc = { class: "ns-shelf" }, Yc = { class: "ns-shelf-header" }, Xc = { class:
 						rows: "2",
 						placeholder: "例如：再克制一点，少用形容词；或：把对话写得更口语化",
 						disabled: n.value.isGenerating
-					}, null, 8, au), [[ss, n.value.feedback]])]),
-					q("div", ou, [
+					}, null, 8, cu), [[ss, n.value.feedback]])]),
+					q("div", lu, [
 						q("button", {
 							class: "ns-btn ns-btn--primary",
 							disabled: n.value.isGenerating || !n.value.draft.trim(),
 							onClick: m
-						}, j(n.value.isGenerating ? "AI 优化中…" : "让 AI 继续优化"), 9, su),
+						}, j(n.value.isGenerating ? "AI 优化中…" : "让 AI 继续优化"), 9, uu),
 						q("button", {
 							class: "ns-btn",
 							disabled: n.value.isGenerating,
 							onClick: p
-						}, " 重新生成 ", 8, cu),
+						}, " 重新生成 ", 8, du),
 						q("button", {
 							class: "ns-btn",
 							disabled: n.value.isGenerating || n.value.draftHistory.length === 0,
 							onClick: s[4] ||= (t) => e.controller.undoDraft()
-						}, " 撤销上一步 ", 8, lu)
+						}, " 撤销上一步 ", 8, fu)
 					]),
-					n.value.isGenerating ? (G(), K("p", uu, " 酒馆正在用当前模型生成，请稍候… ")) : Y("", !0)
-				])) : (G(), K("section", Zl, [q("button", {
-					class: "ns-btn ns-btn--primary ns-btn--wide",
-					disabled: n.value.isGenerating,
-					onClick: p
-				}, j(n.value.isGenerating ? "AI 正在写…" : "调用酒馆 AI 生成加料"), 9, Ql), q("button", {
-					class: "ns-manual-link",
-					disabled: n.value.isGenerating,
-					onClick: s[1] ||= (t) => e.controller.startManualDraft()
-				}, " 不调用 AI，直接手动填写 ", 8, $l)])),
-				n.value.error ? (G(), K("p", du, j(n.value.error), 1)) : Y("", !0)
+					n.value.isGenerating ? (G(), K("p", pu, " 酒馆正在用当前模型生成，请稍候… ")) : Y("", !0)
+				])) : (G(), K("section", $l, [
+					q("button", {
+						class: "ns-btn ns-btn--primary ns-btn--wide",
+						disabled: n.value.isGenerating,
+						onClick: p
+					}, j(n.value.isGenerating ? "AI 正在写…" : "调用酒馆 AI 生成加料"), 9, eu),
+					e.controller.state.settings.applyCurrentPreset ? (G(), K("p", tu, " 会同时加载酒馆当前的提示词预设；可在设置里关闭。 ")) : Y("", !0),
+					q("button", {
+						class: "ns-manual-link",
+						disabled: n.value.isGenerating,
+						onClick: s[1] ||= (t) => e.controller.startManualDraft()
+					}, " 不调用 AI，直接手动填写 ", 8, nu)
+				])),
+				n.value.error ? (G(), K("p", mu, j(n.value.error), 1)) : Y("", !0)
 			]),
-			q("footer", fu, [
+			q("footer", hu, [
 				a.value ? (G(), K("button", {
 					key: 0,
 					class: "ns-btn ns-btn--danger",
 					disabled: n.value.isGenerating,
 					onClick: g
-				}, j(l.value ? "再点一次确认删除" : "删除这条加料"), 9, pu)) : Y("", !0),
+				}, j(l.value ? "再点一次确认删除" : "删除这条加料"), 9, gu)) : Y("", !0),
 				s[14] ||= q("span", { class: "ns-spacer" }, null, -1),
 				q("button", {
 					class: "ns-btn",
 					disabled: n.value.isGenerating,
 					onClick: d
-				}, "取消", 8, mu),
+				}, "取消", 8, _u),
 				q("button", {
 					class: "ns-btn ns-btn--primary",
 					disabled: n.value.isGenerating || !n.value.draft.trim(),
 					onClick: h
-				}, j(a.value ? "保存修改" : "插入到这里"), 9, hu)
+				}, j(a.value ? "保存修改" : "插入到这里"), 9, vu)
 			]),
-			c.value ? (G(), K("div", gu, [q("div", _u, [
+			c.value ? (G(), K("div", yu, [q("div", bu, [
 				s[15] ||= q("h4", null, "放弃未保存的内容？", -1),
 				q("p", null, "当前加料内容还没有" + j(a.value ? "保存" : "插入") + "，关闭后会丢失。", 1),
-				q("div", vu, [q("button", {
+				q("div", xu, [q("button", {
 					class: "ns-btn",
 					onClick: s[5] ||= (e) => c.value = !1
 				}, "继续编辑"), q("button", {
@@ -4824,23 +4878,23 @@ var Jc = { class: "ns-shelf" }, Yc = { class: "ns-shelf-header" }, Xc = { class:
 			])])) : Y("", !0)
 		])]));
 	}
-}), [["__scopeId", "data-v-87b730c6"]]), bu = { class: "ns-modal ns-settings" }, xu = { class: "ns-modal-head" }, Su = { class: "ns-modal-body" }, Cu = { class: "ns-field-grid" }, wu = { class: "ns-field" }, Tu = { class: "ns-field" }, Eu = { class: "ns-field" }, Du = { class: "ns-field" }, Ou = { class: "ns-check-row" }, ku = { class: "ns-modal-foot" }, Au = ["disabled"], ju = ["disabled"], Mu = ["disabled"], Nu = /* @__PURE__ */ Vs(/* @__PURE__ */ dr({
+}), [["__scopeId", "data-v-0d184085"]]), Cu = { class: "ns-modal ns-settings" }, wu = { class: "ns-modal-head" }, Tu = { class: "ns-modal-body" }, Eu = { class: "ns-field-grid" }, Du = { class: "ns-field" }, Ou = { class: "ns-field" }, ku = { class: "ns-field" }, Au = { class: "ns-field" }, ju = { class: "ns-check-row" }, Mu = { class: "ns-check-row" }, Nu = { class: "ns-modal-foot" }, Pu = ["disabled"], Fu = ["disabled"], Iu = ["disabled"], Lu = /* @__PURE__ */ Vs(/* @__PURE__ */ dr({
 	__name: "SettingsDialog",
 	props: { controller: {} },
 	setup(e) {
 		let t = e, n = Z(() => t.controller.state.settingsDraft), r = Z(() => !!t.controller.state.busyLabel);
 		return (t, i) => (G(), K("div", {
 			class: "ns-modal-backdrop",
-			onClick: i[9] ||= ms((t) => e.controller.cancelSettings(), ["self"])
-		}, [q("div", bu, [
-			q("header", xu, [i[10] ||= q("div", null, [q("h3", null, "加料设置"), q("p", { class: "ns-modal-sub" }, "上下文长度、回复长度与系统提示词")], -1), q("button", {
+			onClick: i[10] ||= ms((t) => e.controller.cancelSettings(), ["self"])
+		}, [q("div", Cu, [
+			q("header", wu, [i[11] ||= q("div", null, [q("h3", null, "加料设置"), q("p", { class: "ns-modal-sub" }, "上下文长度、当前预设、回复长度与系统提示词")], -1), q("button", {
 				class: "ns-modal-close",
 				"aria-label": "关闭",
 				onClick: i[0] ||= (t) => e.controller.cancelSettings()
 			}, "✕")]),
-			q("div", Su, [
-				q("div", Cu, [
-					q("label", wu, [i[11] ||= q("span", { class: "ns-label" }, "前文取多少字", -1), Dn(q("input", {
+			q("div", Tu, [
+				q("div", Eu, [
+					q("label", Du, [i[12] ||= q("span", { class: "ns-label" }, "前文取多少字", -1), Dn(q("input", {
 						"onUpdate:modelValue": i[1] ||= (e) => n.value.contextBefore = e,
 						class: "ns-input",
 						type: "number",
@@ -4853,7 +4907,7 @@ var Jc = { class: "ns-shelf" }, Yc = { class: "ns-shelf-header" }, Xc = { class:
 						void 0,
 						{ number: !0 }
 					]])]),
-					q("label", Tu, [i[12] ||= q("span", { class: "ns-label" }, "后文取多少字", -1), Dn(q("input", {
+					q("label", Ou, [i[13] ||= q("span", { class: "ns-label" }, "后文取多少字", -1), Dn(q("input", {
 						"onUpdate:modelValue": i[2] ||= (e) => n.value.contextAfter = e,
 						class: "ns-input",
 						type: "number",
@@ -4866,8 +4920,8 @@ var Jc = { class: "ns-shelf" }, Yc = { class: "ns-shelf-header" }, Xc = { class:
 						void 0,
 						{ number: !0 }
 					]])]),
-					q("label", Eu, [
-						i[13] ||= q("span", { class: "ns-label" }, "回复长度上限（tokens）", -1),
+					q("label", ku, [
+						i[14] ||= q("span", { class: "ns-label" }, "回复长度上限（tokens）", -1),
 						Dn(q("input", {
 							"onUpdate:modelValue": i[3] ||= (e) => n.value.responseLength = e,
 							class: "ns-input",
@@ -4881,46 +4935,50 @@ var Jc = { class: "ns-shelf" }, Yc = { class: "ns-shelf-header" }, Xc = { class:
 							void 0,
 							{ number: !0 }
 						]]),
-						i[14] ||= q("span", { class: "ns-hint" }, "0 表示使用酒馆当前模型设置", -1)
+						i[15] ||= q("span", { class: "ns-hint" }, "0 表示使用酒馆当前模型设置", -1)
 					])
 				]),
-				q("label", Du, [
-					i[15] ||= q("span", { class: "ns-label" }, "系统提示词", -1),
+				q("label", Au, [
+					i[16] ||= q("span", { class: "ns-label" }, "系统提示词", -1),
 					Dn(q("textarea", {
 						"onUpdate:modelValue": i[4] ||= (e) => n.value.systemPrompt = e,
 						class: "ns-textarea",
 						rows: "10",
 						spellcheck: "false"
 					}, null, 512), [[ss, n.value.systemPrompt]]),
-					i[16] ||= q("span", { class: "ns-hint" }, "清空后保存会自动恢复为内置默认提示词。", -1)
+					i[17] ||= q("span", { class: "ns-hint" }, "清空后保存会自动恢复为内置默认提示词。", -1)
 				]),
-				q("label", Ou, [Dn(q("input", {
-					"onUpdate:modelValue": i[5] ||= (e) => n.value.markInsertionsOnExport = e,
+				q("label", ju, [Dn(q("input", {
+					"onUpdate:modelValue": i[5] ||= (e) => n.value.applyCurrentPreset = e,
 					type: "checkbox"
-				}, null, 512), [[cs, n.value.markInsertionsOnExport]]), i[17] ||= q("span", null, "导出 TXT 时用【加料开始】/【加料结束】标记加料内容", -1)]),
-				i[18] ||= q("p", { class: "ns-hint" }, "设置和小说数据都只保存在这台设备的酒馆扩展存储中。", -1)
+				}, null, 512), [[cs, n.value.applyCurrentPreset]]), i[18] ||= q("span", null, "调用 AI 时自动套用酒馆当前预设（聊天补全的提示词条目、文本补全的系统提示词）", -1)]),
+				q("label", Mu, [Dn(q("input", {
+					"onUpdate:modelValue": i[6] ||= (e) => n.value.markInsertionsOnExport = e,
+					type: "checkbox"
+				}, null, 512), [[cs, n.value.markInsertionsOnExport]]), i[19] ||= q("span", null, "导出 TXT 时用【加料开始】/【加料结束】标记加料内容", -1)]),
+				i[20] ||= q("p", { class: "ns-hint" }, "设置和小说数据都只保存在这台设备的酒馆扩展存储中。", -1)
 			]),
-			q("footer", ku, [
+			q("footer", Nu, [
 				q("button", {
 					class: "ns-btn",
 					disabled: r.value,
-					onClick: i[6] ||= (t) => e.controller.resetSettingsDraft()
-				}, "恢复默认", 8, Au),
-				i[19] ||= q("span", { class: "ns-spacer" }, null, -1),
+					onClick: i[7] ||= (t) => e.controller.resetSettingsDraft()
+				}, "恢复默认", 8, Pu),
+				i[21] ||= q("span", { class: "ns-spacer" }, null, -1),
 				q("button", {
 					class: "ns-btn",
 					disabled: r.value,
-					onClick: i[7] ||= (t) => e.controller.cancelSettings()
-				}, "取消", 8, ju),
+					onClick: i[8] ||= (t) => e.controller.cancelSettings()
+				}, "取消", 8, Fu),
 				q("button", {
 					class: "ns-btn ns-btn--primary",
 					disabled: r.value,
-					onClick: i[8] ||= (t) => e.controller.saveSettings()
-				}, "保存", 8, Mu)
+					onClick: i[9] ||= (t) => e.controller.saveSettings()
+				}, "保存", 8, Iu)
 			])
 		])]));
 	}
-}), [["__scopeId", "data-v-c132fffc"]]), Pu = { class: "ns-modal ns-confirm" }, Fu = { class: "ns-modal-head" }, Iu = { class: "ns-modal-body" }, Lu = { class: "ns-confirm-message" }, Ru = { class: "ns-modal-foot" }, zu = /* @__PURE__ */ Vs(/* @__PURE__ */ dr({
+}), [["__scopeId", "data-v-ac264d9c"]]), Ru = { class: "ns-modal ns-confirm" }, zu = { class: "ns-modal-head" }, Bu = { class: "ns-modal-body" }, Vu = { class: "ns-confirm-message" }, Hu = { class: "ns-modal-foot" }, Uu = /* @__PURE__ */ Vs(/* @__PURE__ */ dr({
 	__name: "ConfirmDialog",
 	props: {
 		title: {},
@@ -4938,10 +4996,10 @@ var Jc = { class: "ns-shelf" }, Yc = { class: "ns-shelf-header" }, Xc = { class:
 		return (e, t) => (G(), K("div", {
 			class: "ns-modal-backdrop",
 			onClick: t[2] ||= ms((e) => r("cancel"), ["self"])
-		}, [q("div", Pu, [
-			q("header", Fu, [q("div", null, [q("h3", null, j(n.title), 1)])]),
-			q("div", Iu, [q("p", Lu, j(n.message), 1)]),
-			q("footer", Ru, [
+		}, [q("div", Ru, [
+			q("header", zu, [q("div", null, [q("h3", null, j(n.title), 1)])]),
+			q("div", Bu, [q("p", Vu, j(n.message), 1)]),
+			q("footer", Hu, [
 				t[3] ||= q("span", { class: "ns-spacer" }, null, -1),
 				q("button", {
 					class: "ns-btn",
@@ -4954,16 +5012,16 @@ var Jc = { class: "ns-shelf" }, Yc = { class: "ns-shelf-header" }, Xc = { class:
 			])
 		])]));
 	}
-}), [["__scopeId", "data-v-1f96d7ba"]]), Bu = { class: "ns-view" }, Vu = {
+}), [["__scopeId", "data-v-1f96d7ba"]]), Wu = { class: "ns-view" }, Gu = {
 	key: 0,
 	class: "ns-center"
-}, Hu = {
+}, Ku = {
 	key: 1,
 	class: "ns-init-error"
-}, Uu = {
+}, qu = {
 	key: 7,
 	class: "ns-busy-overlay"
-}, Wu = { class: "ns-busy-pill" }, Gu = [{
+}, Ju = { class: "ns-busy-pill" }, Yu = [{
 	id: "novel-spice",
 	area: "novel",
 	titleKey: "novelSpice.title",
@@ -4983,8 +5041,8 @@ var Jc = { class: "ns-shelf" }, Yc = { class: "ns-shelf-header" }, Xc = { class:
 				let e = t.controller.state.pendingDataImport;
 				return e ? `将导入 ${e.novelCount} 本小说${e.hasSettings ? "及插件设置" : ""}。同 ID 的小说会被覆盖，其余保持不变。` : "";
 			});
-			return (t, r) => (G(), K("div", Bu, [
-				!e.controller.state.ready && !e.controller.state.initError ? (G(), K("div", Vu, " 正在加载书架… ")) : e.controller.state.initError ? (G(), K("div", Hu, [
+			return (t, r) => (G(), K("div", Wu, [
+				!e.controller.state.ready && !e.controller.state.initError ? (G(), K("div", Gu, " 正在加载书架… ")) : e.controller.state.initError ? (G(), K("div", Ku, [
 					r[6] ||= q("h3", null, "本地存储不可用", -1),
 					q("p", null, j(e.controller.state.initError), 1),
 					r[7] ||= q("p", { class: "ns-muted" }, "请确认在 TauriTavern 中运行，并且酒馆版本支持扩展持久化存储。", -1),
@@ -4992,22 +5050,22 @@ var Jc = { class: "ns-shelf" }, Yc = { class: "ns-shelf-header" }, Xc = { class:
 						class: "ns-btn ns-btn--primary",
 						onClick: r[0] ||= (t) => e.controller.dismissInitError()
 					}, "知道了")
-				])) : (G(), K(H, { key: 2 }, [e.controller.state.view === "shelf" ? (G(), aa(ol, {
+				])) : (G(), K(H, { key: 2 }, [e.controller.state.view === "shelf" ? (G(), aa(cl, {
 					key: 0,
 					controller: e.controller
-				}, null, 8, ["controller"])) : (G(), aa(Ml, {
+				}, null, 8, ["controller"])) : (G(), aa(Pl, {
 					key: 1,
 					controller: e.controller
 				}, null, 8, ["controller"]))], 64)),
-				e.controller.state.dialog ? (G(), aa(yu, {
+				e.controller.state.dialog ? (G(), aa(Su, {
 					key: 3,
 					controller: e.controller
 				}, null, 8, ["controller"])) : Y("", !0),
-				e.controller.state.settingsDraft ? (G(), aa(Nu, {
+				e.controller.state.settingsDraft ? (G(), aa(Lu, {
 					key: 4,
 					controller: e.controller
 				}, null, 8, ["controller"])) : Y("", !0),
-				e.controller.state.pendingDeleteNovel ? (G(), aa(zu, {
+				e.controller.state.pendingDeleteNovel ? (G(), aa(Uu, {
 					key: 5,
 					title: "删除小说",
 					message: `确定删除《${e.controller.state.pendingDeleteNovel.title}》吗？其中的加料也会一起删除，且无法恢复。`,
@@ -5016,7 +5074,7 @@ var Jc = { class: "ns-shelf" }, Yc = { class: "ns-shelf-header" }, Xc = { class:
 					onConfirm: r[1] ||= (t) => e.controller.confirmDeleteNovel(),
 					onCancel: r[2] ||= (t) => e.controller.cancelDeleteNovel()
 				}, null, 8, ["message"])) : Y("", !0),
-				e.controller.state.pendingDataImport ? (G(), aa(zu, {
+				e.controller.state.pendingDataImport ? (G(), aa(Uu, {
 					key: 6,
 					title: "导入插件数据",
 					message: n.value,
@@ -5024,7 +5082,7 @@ var Jc = { class: "ns-shelf" }, Yc = { class: "ns-shelf-header" }, Xc = { class:
 					onConfirm: r[3] ||= (t) => e.controller.confirmDataImport(),
 					onCancel: r[4] ||= (t) => e.controller.cancelDataImport()
 				}, null, 8, ["message"])) : Y("", !0),
-				e.controller.state.busyLabel ? (G(), K("div", Uu, [q("div", Wu, j(e.controller.state.busyLabel), 1)])) : Y("", !0),
+				e.controller.state.busyLabel ? (G(), K("div", qu, [q("div", Ju, j(e.controller.state.busyLabel), 1)])) : Y("", !0),
 				J(to, { name: "ns-toast" }, {
 					default: En(() => [e.controller.state.toast ? (G(), K("button", {
 						key: 0,
@@ -5037,21 +5095,21 @@ var Jc = { class: "ns-shelf" }, Yc = { class: "ns-shelf-header" }, Xc = { class:
 		}
 	}), [["__scopeId", "data-v-36277c4b"]]),
 	createController(e) {
-		return qc(e);
+		return Yc(e);
 	}
 }];
 //#endregion
 //#region src/features/catalog.ts
-function Ku(e) {
+function Xu(e) {
 	return e.slice().sort((e, t) => e.order - t.order);
 }
-function qu(e) {
-	return Ku(Gu).filter((t) => e.supportsAll(t.capabilities));
+function Zu(e) {
+	return Xu(Yu).filter((t) => e.supportsAll(t.capabilities));
 }
 //#endregion
 //#region src/features/registry.ts
-function Ju(e) {
-	let t = /* @__PURE__ */ Pt(qu(e.host).map((t) => ({
+function Qu(e) {
+	let t = /* @__PURE__ */ Pt(Zu(e.host).map((t) => ({
 		id: t.id,
 		area: t.area,
 		titleKey: t.titleKey,
@@ -5099,7 +5157,7 @@ function Ju(e) {
 }
 //#endregion
 //#region src/app/shell-store.ts
-function Yu(e, t) {
+function $u(e, t) {
 	let n = /* @__PURE__ */ Pt({
 		panelOpen: !1,
 		activeTab: e.state.activeTab
@@ -5126,35 +5184,35 @@ function Yu(e, t) {
 }
 //#endregion
 //#region src/app/appearance.ts
-var Xu = ["night", "day"], Zu = "night", Qu = "ttce:settings";
-function $u() {
+var ed = ["night", "day"], td = "night", nd = "ttce:settings";
+function rd() {
 	return {
 		enabled: !0,
 		enabledFeatures: {},
 		bubblePosition: null,
 		activeTab: "settings",
-		appearanceMode: Zu,
+		appearanceMode: td,
 		customBubbleIcon: null,
 		customBubbleBgTransparent: !1
 	};
 }
-function ed() {
-	let e = localStorage.getItem(Qu);
-	if (!e) return $u();
+function id() {
+	let e = localStorage.getItem(nd);
+	if (!e) return rd();
 	try {
 		let t = JSON.parse(e);
 		return {
-			...$u(),
+			...rd(),
 			...t,
-			appearanceMode: t.appearanceMode === "day" ? "day" : Zu,
+			appearanceMode: t.appearanceMode === "day" ? "day" : td,
 			customBubbleIcon: t.customBubbleIcon ?? null,
 			customBubbleBgTransparent: !!t.customBubbleBgTransparent
 		};
 	} catch {
-		return $u();
+		return rd();
 	}
 }
-function td(e) {
+function ad(e) {
 	return {
 		enabled: e.enabled,
 		enabledFeatures: { ...e.enabledFeatures },
@@ -5165,9 +5223,9 @@ function td(e) {
 		customBubbleBgTransparent: e.customBubbleBgTransparent
 	};
 }
-function nd() {
-	let e = /* @__PURE__ */ Pt(ed()), t = /* @__PURE__ */ new Set(), n = () => {
-		localStorage.setItem(Qu, JSON.stringify(td(e)));
+function od() {
+	let e = /* @__PURE__ */ Pt(id()), t = /* @__PURE__ */ new Set(), n = () => {
+		localStorage.setItem(nd, JSON.stringify(ad(e)));
 	}, r = () => {
 		n(), t.forEach((e) => e());
 	};
@@ -5206,7 +5264,7 @@ function nd() {
 }
 //#endregion
 //#region src/i18n/zh-hans.ts
-var rd = {
+var sd = {
 	"settings.title": "小说加料器",
 	"settings.description": "启用或关闭小说加料悬浮助手。更改立即生效。",
 	"settings.enableRuntime": "启用小说加料器",
@@ -5227,12 +5285,12 @@ var rd = {
 	"common.close": "关闭",
 	"novelSpice.title": "小说加料器",
 	"novelSpice.featureDesc": "上传小说，在任意位置调用酒馆 AI 加料并本地保存"
-}, id = { "zh-Hans": rd };
-function ad() {
+}, cd = { "zh-Hans": sd };
+function ld() {
 	return "zh-Hans";
 }
-function od(e = ad()) {
-	let t = id[e];
+function ud(e = ld()) {
+	let t = cd[e];
 	return {
 		locale: e,
 		t(e, n) {
@@ -5242,8 +5300,8 @@ function od(e = ad()) {
 		}
 	};
 }
-var sd = Symbol("i18n"), cd = 768;
-function ld(e = 0, t = 0, n = 0, r = 0) {
+var dd = Symbol("i18n"), fd = 768;
+function pd(e = 0, t = 0, n = 0, r = 0) {
 	return {
 		top: Math.max(0, e),
 		right: Math.max(0, t),
@@ -5251,7 +5309,7 @@ function ld(e = 0, t = 0, n = 0, r = 0) {
 		left: Math.max(0, r)
 	};
 }
-function ud(e = 0, t = 0, n = 0, r = 0) {
+function md(e = 0, t = 0, n = 0, r = 0) {
 	let i = Math.max(0, e), a = Math.max(0, t), o = Math.max(0, n), s = Math.max(0, r);
 	return {
 		left: i,
@@ -5262,29 +5320,29 @@ function ud(e = 0, t = 0, n = 0, r = 0) {
 		bottom: a + s
 	};
 }
-function dd(e, t, n, r, i) {
+function hd(e, t, n, r, i) {
 	e.left = Math.max(0, t), e.top = Math.max(0, n), e.width = Math.max(0, r), e.height = Math.max(0, i), e.right = e.left + e.width, e.bottom = e.top + e.height;
 }
-function fd(e, t) {
-	let n = t.safeInsets ?? ld();
+function gd(e, t) {
+	let n = t.safeInsets ?? pd();
 	e.safeInsets.top = n.top, e.safeInsets.right = n.right, e.safeInsets.bottom = n.bottom, e.safeInsets.left = n.left;
-	let r = t.viewport ?? ud();
-	dd(e.viewportFrame, r.left, r.top, r.width, r.height);
-	let i = t.safeFrame ?? ud();
-	dd(e.safeFrame, i.left, i.top, i.width, i.height), e.compact = e.safeFrame.width <= cd;
+	let r = t.viewport ?? md();
+	hd(e.viewportFrame, r.left, r.top, r.width, r.height);
+	let i = t.safeFrame ?? md();
+	hd(e.safeFrame, i.left, i.top, i.width, i.height), e.compact = e.safeFrame.width <= fd;
 }
-async function pd(e) {
+async function _d(e) {
 	let t = /* @__PURE__ */ Pt({
 		compact: !1,
-		safeInsets: ld(),
-		viewportFrame: ud(),
-		safeFrame: ud()
+		safeInsets: pd(),
+		viewportFrame: md(),
+		safeFrame: md()
 	}), n = null, r = !1, i = () => {
 		if (r) throw Error("Layout store is disposed.");
-		fd(t, e.snapshot());
+		gd(t, e.snapshot());
 	};
 	return i(), n = await e.subscribe((e) => {
-		r || fd(t, e);
+		r || gd(t, e);
 	}), {
 		state: t,
 		refresh: i,
@@ -5295,17 +5353,17 @@ async function pd(e) {
 }
 //#endregion
 //#region src/app/create-creator-app.ts
-async function md(e, t = {}) {
-	let n = t.settings ?? nd(), r = t.i18n ?? od();
+async function vd(e, t = {}) {
+	let n = t.settings ?? od(), r = t.i18n ?? ud();
 	if (!e.api.layout) throw Error("Host layout API is unavailable.");
-	let i = await pd(e.api.layout), a = Es(), o = {
+	let i = await _d(e.api.layout), a = Es(), o = {
 		host: e,
 		settings: n,
-		shell: Yu(n, a),
+		shell: $u(n, a),
 		layout: i,
 		bubbleBus: a,
 		i18n: r
-	}, s = Ju(o);
+	}, s = Qu(o);
 	return await s.activateEnabledFeatures(), {
 		...o,
 		registry: s
@@ -5313,32 +5371,76 @@ async function md(e, t = {}) {
 }
 //#endregion
 //#region src/host/api.ts
-function hd() {
+function yd() {
 	return window.__TAURITAVERN__?.api ?? null;
 }
-async function gd() {
+async function bd() {
 	let e = window.__TAURITAVERN__?.ready ?? window.__TAURITAVERN_MAIN_READY__;
 	e && await e;
 }
 //#endregion
 //#region src/host/client.ts
-function _d() {
+function xd() {
 	try {
 		return window.SillyTavern?.getContext?.() ?? null;
 	} catch {
 		return null;
 	}
 }
-function vd() {
-	return typeof _d()?.generateRaw == "function";
+function Sd() {
+	return typeof xd()?.generateRaw == "function";
 }
-function yd(e) {
+function Cd(e) {
 	let t = /* @__PURE__ */ new Set();
-	return e.layout && t.add("layout"), e.extension?.store && t.add("extension.store"), vd() && t.add("ai"), t;
+	return e.layout && t.add("layout"), e.extension?.store && t.add("extension.store"), Sd() && t.add("ai"), t;
 }
-function bd(e = hd()) {
+var wd = "chatHistory", Td = 100001, Ed = 1e5;
+function Dd(e) {
+	return e === "user" || e === "assistant" ? e : "system";
+}
+function Od(e) {
+	if (!Array.isArray(e)) return [];
+	let t = e.filter((e) => typeof e == "object" && !!e), n = (e) => t.find((t) => Number(t.character_id) === e), r = n(Td) ?? n(Ed) ?? t[0];
+	return Array.isArray(r?.order) ? r.order.filter((e) => typeof e == "object" && !!e) : [];
+}
+function kd(e) {
+	let t = e.chatCompletionSettings, n = [];
+	if (t) {
+		let e = Array.isArray(t.prompts) ? t.prompts : [], r = /* @__PURE__ */ new Map();
+		for (let t of e) t && typeof t.identifier == "string" && r.set(t.identifier, t);
+		for (let e of Od(t.prompt_order)) {
+			if (typeof e.identifier != "string") continue;
+			if (e.identifier === wd) {
+				n.push({ kind: "historySlot" });
+				continue;
+			}
+			if (e.enabled !== !0) continue;
+			let t = r.get(e.identifier);
+			if (!t || t.marker) continue;
+			let i = typeof t.content == "string" ? t.content.trim() : "";
+			i && n.push({
+				kind: "prompt",
+				identifier: e.identifier,
+				role: Dd(t.role),
+				content: i
+			});
+		}
+	}
+	let r = e.powerUserSettings?.sysprompt, i = r?.enabled === !0 && typeof r.content == "string" && r.content.trim() ? {
+		name: typeof r.name == "string" ? r.name : null,
+		content: r.content,
+		postHistory: typeof r.post_history == "string" ? r.post_history : ""
+	} : null;
+	return {
+		api: typeof e.mainApi == "string" ? e.mainApi : null,
+		chatPresetName: typeof t?.preset_settings_openai == "string" ? t.preset_settings_openai : null,
+		segments: n,
+		systemPromptPreset: i
+	};
+}
+function Ad(e = yd()) {
 	if (!e) throw Error("TauriTavern host API is unavailable.");
-	let t = yd(e);
+	let t = Cd(e);
 	return {
 		api: e,
 		capabilities: t,
@@ -5354,10 +5456,14 @@ function bd(e = hd()) {
 			return t;
 		},
 		hasAiGeneration() {
-			return vd();
+			return Sd();
+		},
+		getCurrentPresetSnapshot() {
+			let e = xd();
+			return e ? kd(e) : null;
 		},
 		async generateText({ systemPrompt: e, prompt: t, responseLength: n }) {
-			let r = _d(), i = r?.generateRaw;
+			let r = xd(), i = r?.generateRaw;
 			if (typeof i != "function") throw Error("未找到酒馆生成接口（SillyTavern.getContext().generateRaw）。请确认在 TauriTavern 中运行并已配置模型。");
 			let a = {
 				prompt: t,
@@ -5372,11 +5478,11 @@ function bd(e = hd()) {
 }
 //#endregion
 //#region src/components/ImageCropper.vue?vue&type=script&setup=true&lang.ts
-var xd = { class: "cropper-root" }, Sd = ["data-ttce-appearance"], Cd = { class: "cropper-header" }, wd = { class: "canvas-container" }, Td = { class: "controls" }, Ed = [
+var jd = { class: "cropper-root" }, Md = ["data-ttce-appearance"], Nd = { class: "cropper-header" }, Pd = { class: "canvas-container" }, Fd = { class: "controls" }, Id = [
 	"min",
 	"max",
 	"value"
-], Dd = { class: "cropper-footer" }, $ = 300, Od = 240, kd = 128, Ad = 10, jd = 10, Md = .05, Nd = /* @__PURE__ */ Vs(/* @__PURE__ */ dr({
+], Ld = { class: "cropper-footer" }, $ = 300, Rd = 240, zd = 128, Bd = 10, Vd = 10, Hd = .05, Ud = /* @__PURE__ */ Vs(/* @__PURE__ */ dr({
 	__name: "ImageCropper",
 	props: {
 		imageUrl: {},
@@ -5391,10 +5497,10 @@ var xd = { class: "cropper-root" }, Sd = ["data-ttce-appearance"], Cd = { class:
 		}), l = !1, u = {
 			x: 0,
 			y: 0
-		}, d = 0, f = 0, p = null, m = Z(() => Math.max(s.value, jd)), h = (e, t, n) => Math.min(n, Math.max(t, e)), g = () => {
+		}, d = 0, f = 0, p = null, m = Z(() => Math.max(s.value, Vd)), h = (e, t, n) => Math.min(n, Math.max(t, e)), g = () => {
 			if (!d || !f) return;
 			o.value = h(o.value, s.value, m.value);
-			let e = Math.max(0, (d * o.value - Od) / 2), t = Math.max(0, (f * o.value - Od) / 2);
+			let e = Math.max(0, (d * o.value - Rd) / 2), t = Math.max(0, (f * o.value - Rd) / 2);
 			c.value = {
 				x: h(c.value.x, -e, e),
 				y: h(c.value.y, -t, t)
@@ -5409,10 +5515,10 @@ var xd = { class: "cropper-root" }, Sd = ["data-ttce-appearance"], Cd = { class:
 		}, y = (e) => {
 			if (!p) {
 				let t = document.createElement("canvas");
-				t.width = Ad * 2, t.height = Ad * 2;
+				t.width = Bd * 2, t.height = Bd * 2;
 				let n = t.getContext("2d");
 				if (!n) throw Error("Canvas 2D context is unavailable.");
-				if (n.fillStyle = "#ffffff", n.fillRect(0, 0, t.width, t.height), n.fillStyle = "#cccccc", n.fillRect(0, 0, Ad, Ad), n.fillRect(Ad, Ad, Ad, Ad), p = e.createPattern(t, "repeat"), !p) throw Error("Canvas checker pattern is unavailable.");
+				if (n.fillStyle = "#ffffff", n.fillRect(0, 0, t.width, t.height), n.fillStyle = "#cccccc", n.fillRect(0, 0, Bd, Bd), n.fillRect(Bd, Bd, Bd, Bd), p = e.createPattern(t, "repeat"), !p) throw Error("Canvas checker pattern is unavailable.");
 			}
 			return p;
 		}, b = () => {
@@ -5420,11 +5526,11 @@ var xd = { class: "cropper-root" }, Sd = ["data-ttce-appearance"], Cd = { class:
 			if (!e) return;
 			let t = e.getContext("2d");
 			if (!t) throw Error("Canvas 2D context is unavailable.");
-			t.clearRect(0, 0, $, $), t.fillStyle = y(t), t.fillRect(0, 0, $, $), t.save(), t.translate($ / 2, $ / 2), t.translate(c.value.x, c.value.y), t.scale(o.value, o.value), t.drawImage(a, -d / 2, -f / 2, d, f), t.restore(), t.fillStyle = "rgba(0, 0, 0, 0.6)", t.beginPath(), t.rect(0, 0, $, $), t.arc($ / 2, $ / 2, Od / 2, 0, Math.PI * 2, !0), t.fill(), t.strokeStyle = "#fff", t.lineWidth = 2, t.beginPath(), t.arc($ / 2, $ / 2, Od / 2, 0, Math.PI * 2), t.stroke();
+			t.clearRect(0, 0, $, $), t.fillStyle = y(t), t.fillRect(0, 0, $, $), t.save(), t.translate($ / 2, $ / 2), t.translate(c.value.x, c.value.y), t.scale(o.value, o.value), t.drawImage(a, -d / 2, -f / 2, d, f), t.restore(), t.fillStyle = "rgba(0, 0, 0, 0.6)", t.beginPath(), t.rect(0, 0, $, $), t.arc($ / 2, $ / 2, Rd / 2, 0, Math.PI * 2, !0), t.fill(), t.strokeStyle = "#fff", t.lineWidth = 2, t.beginPath(), t.arc($ / 2, $ / 2, Rd / 2, 0, Math.PI * 2), t.stroke();
 		}, x = () => {
 			a.src = n.imageUrl, a.onload = () => {
 				d = a.naturalWidth, f = a.naturalHeight;
-				let e = Od / d, t = Od / f;
+				let e = Rd / d, t = Rd / f;
 				s.value = Math.max(e, t), o.value = s.value, c.value = {
 					x: 0,
 					y: 0
@@ -5474,31 +5580,31 @@ var xd = { class: "cropper-root" }, Sd = ["data-ttce-appearance"], Cd = { class:
 			} else S.size === 0 && (l = !1);
 			e.target.releasePointerCapture(e.pointerId);
 		}, ne = (e) => {
-			let t = e.deltaY < 0 ? 1 + Md : 1 / (1 + Md);
+			let t = e.deltaY < 0 ? 1 + Hd : 1 / (1 + Hd);
 			_(o.value * t);
 		}, D = (e) => {
 			_(Number(e.target.value));
 		}, re = () => {
 			let e = document.createElement("canvas");
-			e.width = kd, e.height = kd;
+			e.width = zd, e.height = zd;
 			let t = e.getContext("2d");
 			if (!t) throw Error("Canvas 2D context is unavailable.");
 			t.save(), t.translate(e.width / 2, e.height / 2);
-			let n = e.width / Od;
+			let n = e.width / Rd;
 			t.translate(c.value.x * n, c.value.y * n), t.scale(o.value * n, o.value * n), t.drawImage(a, -d / 2, -f / 2, d, f), t.restore(), r("crop", e.toDataURL("image/png"));
 		};
-		return (e, t) => (G(), aa(qn, { to: "body" }, [q("div", xd, [q("div", {
+		return (e, t) => (G(), aa(qn, { to: "body" }, [q("div", jd, [q("div", {
 			class: "cropper-overlay",
 			onClick: t[0] ||= (e) => r("cancel")
 		}), q("div", {
 			class: "cropper-modal ttce-theme-root",
 			"data-ttce-appearance": n.appearanceMode
 		}, [
-			q("header", Cd, [q("h3", null, j(n.i18n.t("settings.uploadIcon")), 1), q("button", {
+			q("header", Nd, [q("h3", null, j(n.i18n.t("settings.uploadIcon")), 1), q("button", {
 				class: "btn-close",
 				onClick: t[1] ||= (e) => r("cancel")
 			}, "×")]),
-			q("div", wd, [q("canvas", {
+			q("div", Pd, [q("canvas", {
 				ref_key: "canvasRef",
 				ref: i,
 				width: $,
@@ -5509,7 +5615,7 @@ var xd = { class: "cropper-root" }, Sd = ["data-ttce-appearance"], Cd = { class:
 				onPointercancel: E,
 				onWheel: ms(ne, ["prevent"])
 			}, null, 544)]),
-			q("div", Td, [
+			q("div", Fd, [
 				t[3] ||= q("span", { class: "icon" }, "🔍-", -1),
 				q("input", {
 					type: "range",
@@ -5519,22 +5625,22 @@ var xd = { class: "cropper-root" }, Sd = ["data-ttce-appearance"], Cd = { class:
 					value: o.value,
 					class: "scale-slider",
 					onInput: D
-				}, null, 40, Ed),
+				}, null, 40, Id),
 				t[4] ||= q("span", { class: "icon" }, "🔍+", -1)
 			]),
-			q("footer", Dd, [q("button", {
+			q("footer", Ld, [q("button", {
 				class: "btn-cancel",
 				onClick: t[2] ||= (e) => r("cancel")
 			}, j(n.i18n.t("common.close")), 1), q("button", {
 				class: "btn-confirm",
 				onClick: re
 			}, j(n.i18n.t("common.apply")), 1)])
-		], 8, Sd)])]));
+		], 8, Md)])]));
 	}
-}), [["__scopeId", "data-v-ca8f9252"]]), Pd = { class: "settings-pane" }, Fd = { class: "settings-header" }, Id = { class: "settings-title" }, Ld = { class: "settings-description" }, Rd = { class: "settings-card settings-card-master" }, zd = { class: "settings-card-copy" }, Bd = ["checked"], Vd = { class: "settings-group" }, Hd = { class: "settings-group-header" }, Ud = { class: "settings-card appearance-card" }, Wd = { class: "settings-card-copy" }, Gd = ["aria-label"], Kd = ["onClick"], qd = { class: "settings-card appearance-card" }, Jd = { class: "settings-card-copy" }, Yd = { class: "custom-icon-actions appearance-toggle" }, Xd = {
+}), [["__scopeId", "data-v-ca8f9252"]]), Wd = { class: "settings-pane" }, Gd = { class: "settings-header" }, Kd = { class: "settings-title" }, qd = { class: "settings-description" }, Jd = { class: "settings-card settings-card-master" }, Yd = { class: "settings-card-copy" }, Xd = ["checked"], Zd = { class: "settings-group" }, Qd = { class: "settings-group-header" }, $d = { class: "settings-card appearance-card" }, ef = { class: "settings-card-copy" }, tf = ["aria-label"], nf = ["onClick"], rf = { class: "settings-card appearance-card" }, af = { class: "settings-card-copy" }, of = { class: "custom-icon-actions appearance-toggle" }, sf = {
 	key: 0,
 	class: "settings-card"
-}, Zd = { class: "settings-card-copy" }, Qd = ["checked"], $d = { class: "settings-groups" }, ef = { class: "settings-group-header" }, tf = { class: "settings-list" }, nf = { class: "settings-card-copy" }, rf = ["checked", "onChange"], af = /* @__PURE__ */ Vs(/* @__PURE__ */ dr({
+}, cf = { class: "settings-card-copy" }, lf = ["checked"], uf = { class: "settings-groups" }, df = { class: "settings-group-header" }, ff = { class: "settings-list" }, pf = { class: "settings-card-copy" }, mf = ["checked", "onChange"], hf = /* @__PURE__ */ Vs(/* @__PURE__ */ dr({
 	__name: "CreatorSettingsPane",
 	props: {
 		title: {},
@@ -5561,7 +5667,7 @@ var xd = { class: "cropper-root" }, Sd = ["data-ttce-appearance"], Cd = { class:
 			area: e,
 			label: i.value(o[e]),
 			features: n.features.filter((t) => t.area === e)
-		})).filter((e) => e.features.length > 0)), l = Z(() => Xu.map((e) => ({
+		})).filter((e) => e.features.length > 0)), l = Z(() => ed.map((e) => ({
 			value: e,
 			labelKey: s[e]
 		}))), u = (e) => {
@@ -5595,17 +5701,17 @@ var xd = { class: "cropper-root" }, Sd = ["data-ttce-appearance"], Cd = { class:
 		}, x = () => {
 			r("set-custom-icon", null);
 		};
-		return (e, t) => (G(), K("div", Pd, [
-			q("div", Fd, [q("h2", Id, j(n.title), 1), q("p", Ld, j(n.description), 1)]),
-			q("label", Rd, [q("div", zd, [q("strong", null, j(i.value("settings.enableRuntime")), 1), q("span", null, j(i.value("settings.enableRuntimeDesc")), 1)]), q("input", {
+		return (e, t) => (G(), K("div", Wd, [
+			q("div", Gd, [q("h2", Kd, j(n.title), 1), q("p", qd, j(n.description), 1)]),
+			q("label", Jd, [q("div", Yd, [q("strong", null, j(i.value("settings.enableRuntime")), 1), q("span", null, j(i.value("settings.enableRuntimeDesc")), 1)]), q("input", {
 				type: "checkbox",
 				class: "settings-toggle",
 				checked: n.extensionEnabled,
 				onChange: u
-			}, null, 40, Bd)]),
-			q("section", Vd, [
-				q("header", Hd, [q("h3", null, j(i.value("settings.appearance")), 1)]),
-				q("div", Ud, [q("div", Wd, [q("strong", null, j(i.value("settings.appearance")), 1), q("span", null, j(i.value("settings.appearanceDesc")), 1)]), q("div", {
+			}, null, 40, Xd)]),
+			q("section", Zd, [
+				q("header", Qd, [q("h3", null, j(i.value("settings.appearance")), 1)]),
+				q("div", $d, [q("div", ef, [q("strong", null, j(i.value("settings.appearance")), 1), q("span", null, j(i.value("settings.appearanceDesc")), 1)]), q("div", {
 					class: "appearance-toggle",
 					role: "group",
 					"aria-label": i.value("settings.appearance")
@@ -5614,8 +5720,8 @@ var xd = { class: "cropper-root" }, Sd = ["data-ttce-appearance"], Cd = { class:
 					type: "button",
 					class: A(["appearance-option", { active: n.appearanceMode === e.value }]),
 					onClick: (t) => d(e.value)
-				}, j(i.value(e.labelKey)), 11, Kd))), 128))], 8, Gd)]),
-				q("div", qd, [q("div", Jd, [q("strong", null, j(i.value("settings.customIcon")), 1), q("span", null, j(i.value("settings.customIconDesc")), 1)]), q("div", Yd, [
+				}, j(i.value(e.labelKey)), 11, nf))), 128))], 8, tf)]),
+				q("div", rf, [q("div", af, [q("strong", null, j(i.value("settings.customIcon")), 1), q("span", null, j(i.value("settings.customIconDesc")), 1)]), q("div", of, [
 					q("button", {
 						type: "button",
 						class: "appearance-option active",
@@ -5636,26 +5742,26 @@ var xd = { class: "cropper-root" }, Sd = ["data-ttce-appearance"], Cd = { class:
 						onChange: g
 					}, null, 544)
 				])]),
-				n.customBubbleIcon ? (G(), K("label", Xd, [q("div", Zd, [q("strong", null, j(i.value("settings.transparentBg")), 1), q("span", null, j(i.value("settings.transparentBgDesc")), 1)]), q("input", {
+				n.customBubbleIcon ? (G(), K("label", sf, [q("div", cf, [q("strong", null, j(i.value("settings.transparentBg")), 1), q("span", null, j(i.value("settings.transparentBgDesc")), 1)]), q("input", {
 					type: "checkbox",
 					class: "settings-toggle",
 					checked: n.customBubbleBgTransparent,
 					onChange: y
-				}, null, 40, Qd)])) : Y("", !0)
+				}, null, 40, lf)])) : Y("", !0)
 			]),
-			q("div", $d, [(G(!0), K(H, null, Br(c.value, (e) => (G(), K("section", {
+			q("div", uf, [(G(!0), K(H, null, Br(c.value, (e) => (G(), K("section", {
 				key: e.area,
 				class: "settings-group"
-			}, [q("header", ef, [q("h3", null, j(e.label), 1), q("span", null, j(i.value("settings.featureCount", { n: e.features.length })), 1)]), q("div", tf, [(G(!0), K(H, null, Br(e.features, (e) => (G(), K("label", {
+			}, [q("header", df, [q("h3", null, j(e.label), 1), q("span", null, j(i.value("settings.featureCount", { n: e.features.length })), 1)]), q("div", ff, [(G(!0), K(H, null, Br(e.features, (e) => (G(), K("label", {
 				key: e.id,
 				class: "settings-card"
-			}, [q("div", nf, [q("strong", null, j(i.value(e.titleKey)), 1), q("span", null, j(i.value(e.descriptionKey)), 1)]), q("input", {
+			}, [q("div", pf, [q("strong", null, j(i.value(e.titleKey)), 1), q("span", null, j(i.value(e.descriptionKey)), 1)]), q("input", {
 				type: "checkbox",
 				class: "settings-toggle",
 				checked: e.enabled,
 				onChange: (t) => f(e.id, t)
-			}, null, 40, rf)]))), 128))])]))), 128))]),
-			m.value ? (G(), aa(Nd, {
+			}, null, 40, mf)]))), 128))])]))), 128))]),
+			m.value ? (G(), aa(Ud, {
 				key: 0,
 				"image-url": h.value,
 				i18n: n.i18n,
@@ -5669,7 +5775,7 @@ var xd = { class: "cropper-root" }, Sd = ["data-ttce-appearance"], Cd = { class:
 			])) : Y("", !0)
 		]));
 	}
-}), [["__scopeId", "data-v-724d1fff"]]), of = { class: "inline-drawer wide100p ttce-settings-drawer" }, sf = { class: "inline-drawer-content" }, cf = ["data-ttce-appearance"], lf = /* @__PURE__ */ Vs(/* @__PURE__ */ dr({
+}), [["__scopeId", "data-v-724d1fff"]]), gf = { class: "inline-drawer wide100p ttce-settings-drawer" }, _f = { class: "inline-drawer-content" }, vf = ["data-ttce-appearance"], yf = /* @__PURE__ */ Vs(/* @__PURE__ */ dr({
 	__name: "ExtensionsPagePanel",
 	props: {
 		settings: {},
@@ -5677,7 +5783,7 @@ var xd = { class: "cropper-root" }, Sd = ["data-ttce-appearance"], Cd = { class:
 		setFeatureEnabled: { type: Function }
 	},
 	setup(e) {
-		let t = e, n = od(), r = n.t.bind(n), i = Z(() => t.features.map((e) => ({
+		let t = e, n = ud(), r = n.t.bind(n), i = Z(() => t.features.map((e) => ({
 			id: e.id,
 			area: e.area,
 			titleKey: e.titleKey,
@@ -5694,10 +5800,10 @@ var xd = { class: "cropper-root" }, Sd = ["data-ttce-appearance"], Cd = { class:
 		}, l = async ({ id: e, enabled: n }) => {
 			await t.setFeatureEnabled(e, n);
 		};
-		return (e, u) => (G(), K("div", of, [u[1] ||= q("div", { class: "inline-drawer-toggle inline-drawer-header" }, [q("div", { class: "ttce-settings-header" }, [q("i", { class: "fa-solid fa-code" }), q("b", null, "TauriTavern Creator Extension")]), q("div", { class: "inline-drawer-icon fa-solid fa-circle-chevron-down down" })], -1), q("div", sf, [q("div", {
+		return (e, u) => (G(), K("div", gf, [u[1] ||= q("div", { class: "inline-drawer-toggle inline-drawer-header" }, [q("div", { class: "ttce-settings-header" }, [q("i", { class: "fa-solid fa-code" }), q("b", null, "TauriTavern Creator Extension")]), q("div", { class: "inline-drawer-icon fa-solid fa-circle-chevron-down down" })], -1), q("div", _f, [q("div", {
 			class: "ttce-theme-root ttce-settings-surface",
 			"data-ttce-appearance": t.settings.state.appearanceMode
-		}, [J(af, {
+		}, [J(hf, {
 			title: qt(r)("settings.title"),
 			description: qt(r)("settings.description"),
 			"extension-enabled": t.settings.state.enabled,
@@ -5720,32 +5826,32 @@ var xd = { class: "cropper-root" }, Sd = ["data-ttce-appearance"], Cd = { class:
 			"custom-bubble-bg-transparent",
 			"features",
 			"i18n"
-		])], 8, cf)])]));
+		])], 8, vf)])]));
 	}
-}), [["__scopeId", "data-v-cb9fd26e"]]), uf = "tauritavern-creator-extension-root", df = "tauritavern-creator-extension-settings-root", ff = "ttce-theme-root", pf = null, mf = null, hf = null, gf = null, _f = null, vf = null, yf = null, bf = null, xf = [], Sf = null, Cf = Promise.resolve();
-function wf() {
+}), [["__scopeId", "data-v-cb9fd26e"]]), bf = "tauritavern-creator-extension-root", xf = "tauritavern-creator-extension-settings-root", Sf = "ttce-theme-root", Cf = null, wf = null, Tf = null, Ef = null, Df = null, Of = null, kf = null, Af = null, jf = [], Mf = null, Nf = Promise.resolve();
+function Pf() {
 	return document.readyState === "loading" ? new Promise((e) => {
 		document.addEventListener("DOMContentLoaded", () => e(), { once: !0 });
 	}) : Promise.resolve();
 }
-function Tf(e, t, n) {
+function Ff(e, t, n) {
 	document.getElementById(e)?.remove();
 	let r = document.createElement("div");
 	return r.id = e, r.className = n, t.appendChild(r), r;
 }
-function Ef() {
+function If() {
 	return document.getElementById("extensions_settings2") ?? document.getElementById("extensions_settings");
 }
-function Df() {
-	!mf || !yf || (mf.dataset.ttceAppearance = yf.state.appearanceMode);
+function Lf() {
+	!wf || !kf || (wf.dataset.ttceAppearance = kf.state.appearanceMode);
 }
-async function Of() {
-	if (pf || !vf || !yf || !yf.state.enabled) return;
-	let e = await md(vf, {
-		settings: yf,
-		i18n: bf
+async function Rf() {
+	if (Cf || !Of || !kf || !kf.state.enabled) return;
+	let e = await vd(Of, {
+		settings: kf,
+		i18n: Af
 	});
-	if (!yf.state.enabled) {
+	if (!kf.state.enabled) {
 		try {
 			await e.registry.deactivateAllFeatures();
 		} finally {
@@ -5753,72 +5859,72 @@ async function Of() {
 		}
 		return;
 	}
-	_f = e, mf = Tf(uf, document.body, ff), Df(), pf = bs(Js), pf.provide(Cs, e), pf.provide(sd, e.i18n), pf.mount(mf);
+	Df = e, wf = Ff(bf, document.body, Sf), Lf(), Cf = bs(Js), Cf.provide(Cs, e), Cf.provide(dd, e.i18n), Cf.mount(wf);
 }
-async function kf() {
-	let e = _f;
-	if (_f = null, e) try {
+async function zf() {
+	let e = Df;
+	if (Df = null, e) try {
 		await e.registry.deactivateAllFeatures();
 	} finally {
 		await e.layout.dispose();
 	}
-	pf?.unmount(), pf = null, mf?.remove(), mf = null;
+	Cf?.unmount(), Cf = null, wf?.remove(), wf = null;
 }
-async function Af() {
-	if (yf) {
-		if (yf.state.enabled) {
-			await Of(), Df();
+async function Bf() {
+	if (kf) {
+		if (kf.state.enabled) {
+			await Rf(), Lf();
 			return;
 		}
-		await kf();
+		await zf();
 	}
 }
-function jf() {
-	return Cf = Cf.catch((e) => {
+function Vf() {
+	return Nf = Nf.catch((e) => {
 		console.error("[TauriTavern Creator Extension] Runtime lifecycle sync failed.", e);
-	}).then(() => Af()), Cf;
+	}).then(() => Bf()), Nf;
 }
-function Mf() {
-	if (hf || !yf) return;
-	let e = Ef();
+function Hf() {
+	if (Tf || !kf) return;
+	let e = If();
 	if (!e) {
 		console.warn("[TauriTavern Creator Extension] Extensions settings container is unavailable.");
 		return;
 	}
-	gf = Tf(df, e, "extension_container");
-	let t = bf ?? od();
-	hf = bs(lf, {
-		settings: yf,
-		features: xf,
+	Ef = Ff(xf, e, "extension_container");
+	let t = Af ?? ud();
+	Tf = bs(yf, {
+		settings: kf,
+		features: jf,
 		setFeatureEnabled: async (e, t) => {
-			if (_f) {
-				await _f.registry.setFeatureEnabled(e, t);
+			if (Df) {
+				await Df.registry.setFeatureEnabled(e, t);
 				return;
 			}
-			yf?.setFeatureEnabled(e, t);
+			kf?.setFeatureEnabled(e, t);
 		}
-	}), hf.provide(sd, t), hf.mount(gf);
+	}), Tf.provide(dd, t), Tf.mount(Ef);
 }
-function Nf() {
-	hf?.unmount(), hf = null, gf?.remove(), gf = null;
+function Uf() {
+	Tf?.unmount(), Tf = null, Ef?.remove(), Ef = null;
 }
-function Pf() {
-	Sf?.(), Sf = null, Cf.finally(() => {
-		kf(), Nf();
+function Wf() {
+	Mf?.(), Mf = null, Nf.finally(() => {
+		zf(), Uf();
 	});
 }
-async function Ff() {
-	await wf(), await gd();
-	let e = hd();
+async function Gf() {
+	await Pf(), await bd();
+	let e = yd();
 	if (!e) {
 		console.error("[TauriTavern Creator Extension] Host API is unavailable.");
 		return;
 	}
-	vf = bd(e), yf = nd(), bf = od(), xf = qu(vf), Mf(), Sf = yf.subscribe(() => {
-		jf();
-	}), await jf(), window.addEventListener("pagehide", Pf, { once: !0 });
+	Of = Ad(e), kf = od(), Af = ud(), jf = Zu(Of), Hf(), Mf = kf.subscribe(() => {
+		Vf();
+	}), await Vf(), window.addEventListener("pagehide", Wf, { once: !0 });
 }
-Ff();
+Gf();
 //#endregion
 
 //# sourceMappingURL=index.js.map

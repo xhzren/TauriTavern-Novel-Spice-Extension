@@ -19,7 +19,7 @@ function makeController(stateOverrides = {}) {
         activeNovel: null,
         activeChapterId: null,
         view: 'shelf',
-        settings: { contextBefore: 1200, contextAfter: 600, responseLength: 0, systemPrompt: 'x', markInsertionsOnExport: false },
+        settings: { contextBefore: 1200, contextAfter: 600, responseLength: 0, systemPrompt: 'x', markInsertionsOnExport: false, applyCurrentPreset: true },
         settingsDraft: null,
         dialog: null,
         pendingDeleteNovel: null,
@@ -108,7 +108,7 @@ const states = {
     }),
     settings: makeController({
         novels: [novelSummary],
-        settingsDraft: { contextBefore: 1200, contextAfter: 600, responseLength: 0, systemPrompt: 'sys', markInsertionsOnExport: false },
+        settingsDraft: { contextBefore: 1200, contextAfter: 600, responseLength: 0, systemPrompt: 'sys', markInsertionsOnExport: false, applyCurrentPreset: true },
     }),
     confirmDelete: makeController({ novels: [novelSummary], pendingDeleteNovel: novelSummary }),
     confirmImport: makeController({
@@ -139,6 +139,7 @@ for (const [name, controller] of Object.entries(states)) {
         }
         if (name === 'dialogDraft' && !html.includes('保存修改')) throw new Error('missing save label');
         if (name === 'confirmDelete' && !html.includes('删除小说')) throw new Error('missing delete confirm');
+        if (name === 'settings' && !html.includes('自动套用酒馆当前预设')) throw new Error('missing preset toggle');
     } catch (error) {
         failures += 1;
         console.error(`ssr FAIL: ${name}`, error);

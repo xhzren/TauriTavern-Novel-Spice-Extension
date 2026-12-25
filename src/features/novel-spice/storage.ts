@@ -22,6 +22,7 @@ export interface NovelSpiceSettings {
     responseLength: number;
     systemPrompt: string;
     markInsertionsOnExport: boolean;
+    applyCurrentPreset: boolean;
 }
 
 export const DEFAULT_SETTINGS: NovelSpiceSettings = {
@@ -30,6 +31,7 @@ export const DEFAULT_SETTINGS: NovelSpiceSettings = {
     responseLength: 0,
     systemPrompt: DEFAULT_SYSTEM_PROMPT,
     markInsertionsOnExport: false,
+    applyCurrentPreset: true,
 };
 
 export interface NovelBackup {
@@ -77,6 +79,9 @@ export function normalizeSettings(raw: unknown): NovelSpiceSettings {
             ? record.systemPrompt
             : DEFAULT_SETTINGS.systemPrompt,
         markInsertionsOnExport: Boolean(record.markInsertionsOnExport),
+        applyCurrentPreset: typeof record.applyCurrentPreset === 'boolean'
+            ? record.applyCurrentPreset
+            : DEFAULT_SETTINGS.applyCurrentPreset,
     };
 }
 

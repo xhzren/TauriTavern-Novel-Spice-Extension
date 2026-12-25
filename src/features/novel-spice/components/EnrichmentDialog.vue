@@ -147,6 +147,9 @@ async function removeInsertion() {
           >
             {{ dialog.isGenerating ? 'AI 正在写…' : '调用酒馆 AI 生成加料' }}
           </button>
+          <p v-if="controller.state.settings.applyCurrentPreset" class="ns-preset-hint">
+            会同时加载酒馆当前的提示词预设；可在设置里关闭。
+          </p>
           <button
             class="ns-manual-link"
             :disabled="dialog.isGenerating"
@@ -367,6 +370,14 @@ async function removeInsertion() {
   text-decoration: underline;
   text-underline-offset: 3px;
   cursor: pointer;
+}
+
+.ns-preset-hint {
+  margin: -2px 0 0;
+  text-align: center;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--ttce-text-muted);
 }
 
 .ns-draft-section {

@@ -11,6 +11,15 @@ import {
     type NovelChapter,
 } from '../src/features/novel-spice/model.ts';
 import { buildEnrichmentPrompt, cleanAiOutput } from '../src/features/novel-spice/prompt.ts';
+import {
+    applyCurrentPreset,
+    PRESET_TASK_OVERRIDE_NOTE,
+} from '../src/features/novel-spice/preset.ts';
+import {
+    DEFAULT_SETTINGS,
+    normalizeSettings,
+} from '../src/features/novel-spice/storage.ts';
+import { readCurrentPresetSnapshot } from '../src/host/client.ts';
 
 // 1. 章节解析
 const parsed = parseNovelText(
@@ -131,6 +140,96 @@ assert.ok(prompt.prompt.includes('【作者关注的原文片段】\n门'));
 assert.ok(prompt.prompt.includes('【插入位置】'));
 assert.equal(cleanAiOutput('<think>想想</think>\n```text\n加料内容：正文\n```'), '正文');
 assert.equal(cleanAiOutput('正常输出'), '正常输出');
+
+// 9. 当前预设快照
+const presetSnapshot = readCurrentPresetSnapshot({
+    mainApi: 'openai',
+    chatCompletionSettings: {
+        preset_settings_openai: '我的预设',
+        prompts: [
+            { identifier: 'main', role: 'system', content: '  你是一位中文网文作者。  ', marker: false },
+            { identifier: 'worldInfoBefore', marker: true },
+            { identifier: 'nsfw', role: 'system', content: '不要回避紧张氛围。' },
+            { identifier: 'empty', role: 'system', content: '   ' },
+            { identifier: 'jailbreak', role: 'user', content: '保持文风统一。' },
+            { identifier: 'disabled', role: 'system', content: '不应出现' },
+        ],
+        prompt_order: [
+            { character_id: 100000, order: [{ identifier: 'main', enabled: true }] },
+            {
+                character_id: 100001,
+                order: [
+                    { identifier: 'main', enabled: true },
+                    { identifier: 'worldInfoBefore', enabled: true },
+                    { identifier: 'nsfw', enabled: true },
+                    { identifier: 'disabled', enabled: false },
+                    { identifier: 'empty', enabled: true },
+                    { identifier: 'chatHistory', enabled: false },
+                    { identifier: 'jailbreak', enabled: true },
+                ],
+            },
+        ],
+    },
+});
+assert.equal(presetSnapshot.chatPresetName, '我的预设');
+assert.equal(presetSnapshot.api, 'openai');
+assert.deepEqual(
+    presetSnapshot.segments.map((segment) => (
+        segment.kind === 'prompt' ? `${segment.role}:${segment.identifier}` : 'slot'
+    )),
+    ['system:main', 'system:nsfw', 'slot', 'user:jailbreak'],
+);
+assert.equal(
+    presetSnapshot.segments[0].kind === 'prompt' ? presetSnapshot.segments[0].content : '',
+    '你是一位中文网文作者。',
+);
+
+const withPreset = applyCurrentPreset({ systemPrompt: 'SYS', prompt: 'BODY' }, presetSnapshot);
+assert.deepEqual(withPreset.prompt, [
+    { role: 'system', content: '你是一位中文网文作者。' },
+    { role: 'system', content: '不要回避紧张氛围。' },
+    { role: 'user', content: 'BODY' },
+    { role: 'user', content: '保持文风统一。' },
+    { role: 'system', content: PRESET_TASK_OVERRIDE_NOTE },
+]);
+assert.equal(withPreset.systemPrompt, 'SYS');
+
+// 没有 chatHistory 槽位时追加到末尾；关闭开关时不改请求
+const noSlotSnapshot = readCurrentPresetSnapshot({
+    mainApi: 'openai',
+    chatCompletionSettings: {
+        prompts: [{ identifier: 'main', role: 'system', content: 'M' }],
+        prompt_order: [{ character_id: 100001, order: [{ identifier: 'main', enabled: true }] }],
+    },
+});
+assert.deepEqual(applyCurrentPreset({ systemPrompt: 'SYS', prompt: 'BODY' }, noSlotSnapshot).prompt, [
+    { role: 'system', content: 'M' },
+    { role: 'user', content: 'BODY' },
+    { role: 'system', content: PRESET_TASK_OVERRIDE_NOTE },
+]);
+assert.deepEqual(
+    applyCurrentPreset({ systemPrompt: 'SYS', prompt: 'BODY' }, null),
+    { systemPrompt: 'SYS', prompt: 'BODY' },
+);
+
+// 文本补全：系统提示词预设
+const textSnapshot = readCurrentPresetSnapshot({
+    mainApi: 'textgenerationwebui',
+    powerUserSettings: {
+        sysprompt: { enabled: true, name: '测试', content: '系统预设内容', post_history: '后置要求' },
+    },
+});
+const textRequest = applyCurrentPreset({ systemPrompt: 'SYS', prompt: 'BODY' }, textSnapshot);
+assert.ok(String(textRequest.systemPrompt).startsWith('系统预设内容'));
+assert.ok(String(textRequest.systemPrompt).includes('SYS'));
+assert.ok(String(textRequest.prompt).startsWith('BODY'));
+assert.ok(String(textRequest.prompt).includes('后置要求'));
+assert.ok(String(textRequest.prompt).endsWith(PRESET_TASK_OVERRIDE_NOTE));
+
+// 旧设置没有 applyCurrentPreset 字段时默认开启
+assert.equal(DEFAULT_SETTINGS.applyCurrentPreset, true);
+assert.equal(normalizeSettings({}).applyCurrentPreset, true);
+assert.equal(normalizeSettings({ applyCurrentPreset: false }).applyCurrentPreset, false);
 
 console.log('selftest ok:', {
     parsedChapters: parsed.chapters.length,

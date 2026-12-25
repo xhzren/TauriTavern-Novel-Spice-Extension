@@ -76,14 +76,61 @@ export interface TauriTavernHostApi {
 /* SillyTavern shared context (used for AI text generation)            */
 /* ------------------------------------------------------------------ */
 
+export interface SillyTavernChatMessage {
+    role?: string;
+    content?: string;
+    name?: string;
+    ignoreInstruct?: boolean;
+}
+
 export interface SillyTavernGenerateRawParams {
     /** The user prompt. Can be a string or a chat-style message array. */
-    prompt: string | Array<Record<string, unknown>>;
+    prompt: string | SillyTavernChatMessage[];
     systemPrompt?: string;
     responseLength?: number;
     trimNames?: boolean;
     prefill?: string;
     jsonSchema?: Record<string, unknown>;
+    [key: string]: unknown;
+}
+
+export interface SillyTavernChatPrompt {
+    identifier?: string;
+    name?: string;
+    role?: string;
+    content?: string;
+    marker?: boolean;
+    system_prompt?: boolean;
+    [key: string]: unknown;
+}
+
+export interface SillyTavernPromptOrderEntry {
+    identifier?: string;
+    enabled?: boolean;
+}
+
+export interface SillyTavernPromptOrder {
+    character_id?: number | string;
+    order?: SillyTavernPromptOrderEntry[];
+}
+
+export interface SillyTavernChatCompletionSettings {
+    preset_settings_openai?: string;
+    prompts?: SillyTavernChatPrompt[];
+    prompt_order?: SillyTavernPromptOrder[];
+    [key: string]: unknown;
+}
+
+export interface SillyTavernSystemPromptSettings {
+    enabled?: boolean;
+    name?: string;
+    content?: string;
+    post_history?: string;
+    [key: string]: unknown;
+}
+
+export interface SillyTavernPowerUserSettings {
+    sysprompt?: SillyTavernSystemPromptSettings;
     [key: string]: unknown;
 }
 
@@ -93,6 +140,12 @@ export interface SillyTavernContext {
     stopGeneration?: () => void;
     chatId?: string;
     name2?: string;
+    /** Current main API id (`openai`, `textgenerationwebui`, …). */
+    mainApi?: string;
+    /** Live chat-completion settings (SillyTavern's `oai_settings`). */
+    chatCompletionSettings?: SillyTavernChatCompletionSettings;
+    /** Live power-user settings, including the system prompt preset. */
+    powerUserSettings?: SillyTavernPowerUserSettings;
 }
 
 export interface SillyTavernGlobal {

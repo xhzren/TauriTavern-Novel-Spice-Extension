@@ -14,6 +14,7 @@
   - 长按 / 拖选正文文字后，点底部浮条「对所选文字加料」，以选区结束位置作为插入点，并把选中的原文片段一起发给 AI 参考。
 - **AI 生成与多轮优化**：
   - 弹窗里填写加料要求（可点快捷指令），调用酒馆当前模型连接（`SillyTavern.getContext().generateRaw`），不污染当前聊天；
+  - 调用时自动套用酒馆当前预设：聊天补全按当前预设启用中的提示词条目和顺序组装消息，把加料请求放在 `chatHistory` 位置；文本补全则合并当前启用的系统提示词预设。可在设置里关闭；
   - 结果直接显示在可编辑文本框中，可以先手动修改，也可以写「优化方向」让 AI 继续优化 / 重新生成 / 撤销上一步；
   - 也可以不调用 AI，直接手动填写正文。
 - **原位插入**：确认后插入到打开弹窗时的锚点处；点已有的加料块可以再次编辑、优化或删除。原文永远不会被改写，删除加料即可恢复原样。
@@ -21,7 +22,7 @@
 - **导入导出**：
   - 整本小说导出为 TXT（可选把加料用【加料开始】/【加料结束】标记）；
   - 插件数据导出为 JSON 备份（包含全部小说、加料与设置），可再导入恢复；导入时同一本小说 ID 会覆盖，其余保留。
-- **设置**：上下文前文 / 后文长度、回复长度上限（tokens，0 为模型默认）、系统提示词、导出时是否标记加料。悬浮球 / 日夜主题 / 自定义图标等外壳设置仍沿用模板能力。
+- **设置**：上下文前文 / 后文长度、回复长度上限（tokens，0 为模型默认）、系统提示词、是否自动套用当前预设、导出时是否标记加料。悬浮球 / 日夜主题 / 自定义图标等外壳设置仍沿用模板能力。
 
 ## 环境要求
 
@@ -123,7 +124,8 @@ npm run test:logic  # 纯逻辑自测（章节解析、合并、存储、提示�
   - `window.__TAURITAVERN__?.ready` / `__TAURITAVERN_MAIN_READY__` 等待宿主；
   - `window.__TAURITAVERN__.api.layout` 订阅内容视口（宿主已扣除系统栏和停靠键盘）；
   - `window.__TAURITAVERN__.api.extension.store` 持久化 JSON；
-  - `window.SillyTavern.getContext().generateRaw({ prompt, systemPrompt, responseLength, trimNames })` 调用酒馆当前模型，不经过角色卡 / 世界书，也不会写入任何聊天记录。
+  - `window.SillyTavern.getContext().generateRaw({ prompt, systemPrompt, responseLength, trimNames })` 调用酒馆当前模型，不经过角色卡 / 世界书，也不会写入任何聊天记录；
+  - `window.SillyTavern.getContext().chatCompletionSettings`（即 `oai_settings`）读取当前预设的 `prompts` 与 `prompt_order`，`powerUserSettings.sysprompt` 读取文本补全的系统提示词预设；`prompt_order` 优先取 `character_id = 100001`（全局顺序，兼容 100000），只保留 `enabled === true` 且非 marker 的提示词条目。
 - 下载文件使用 `<a download>` + `Blob URL`，TauriTavern 的下载桥会接管并弹出系统保存位置。
 - 插件是纯前端 ES module，打包为 `dist/index.js` + `dist/style.css`（Vue 3 已打进去，无外部运行时依赖）。
 - 测试脚本：
@@ -148,6 +150,7 @@ src/
     ├── controller.ts          书架 / 阅读器 / 加料弹窗的状态与动作
     ├── model.ts               分章、锚点、合并、导出、导入规范化
     ├── prompt.ts              提示词组装与 AI 输出清洗
+    ├── preset.ts              当前酒馆预设 → 生成请求（消息数组）
     ├── storage.ts             扩展存储封装（索引 / 设置 / 备份）
     ├── download.ts            文件下载与上传编码识别
     └── components/            书架、阅读器、加料弹窗、设置弹窗等

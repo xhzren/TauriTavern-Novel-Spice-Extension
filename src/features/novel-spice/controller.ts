@@ -14,6 +14,7 @@ import {
     type NovelSummary,
 } from './model';
 import { buildEnrichmentPrompt, cleanAiOutput } from './prompt';
+import { applyCurrentPreset } from './preset';
 import {
     createNovelStore,
     DEFAULT_SETTINGS,
@@ -575,7 +576,7 @@ export function createNovelSpiceController(context: CreatorRuntimeContext): Nove
             try {
                 const insertion = getDialogInsertion();
                 const order = insertion ? insertion.order : nextInsertionOrder(chapter);
-                const prompt = buildEnrichmentPrompt({
+                const basePrompt = buildEnrichmentPrompt({
                     novel,
                     chapter,
                     anchor: dialog.target.anchor,
@@ -590,9 +591,14 @@ export function createNovelSpiceController(context: CreatorRuntimeContext): Nove
                     systemPrompt: state.settings.systemPrompt,
                 });
 
+                const snapshot = state.settings.applyCurrentPreset
+                    ? context.host.getCurrentPresetSnapshot()
+                    : null;
+                const request = applyCurrentPreset(basePrompt, snapshot);
+
                 const raw = await context.host.generateText({
-                    systemPrompt: prompt.systemPrompt,
-                    prompt: prompt.prompt,
+                    systemPrompt: request.systemPrompt,
+                    prompt: request.prompt,
                     responseLength: state.settings.responseLength,
                 });
 
