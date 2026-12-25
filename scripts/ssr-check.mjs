@@ -265,6 +265,8 @@ for (const [name, controller] of Object.entries(states)) {
             if (!html.includes('ns-topbar') || !html.includes('ns-aa-btn')) throw new Error('missing reader topbar controls');
             if (!html.includes('ns-reading-progress')) throw new Error('missing reading progress');
             if (!html.includes('--ns-font-size:21px')) throw new Error('missing reader typography style variables');
+            if (!html.includes('ns-insert-toggle')) throw new Error('missing insertion fold toggle');
+            if (!html.includes('data-reader-bg="auto"')) throw new Error('missing reader background marker');
         }
         if (name === 'dialogDraft' && !html.includes('保存修改')) throw new Error('missing save label');
         if (name === 'dialogDraft' && (html.includes('隐藏摘要-不应出现在界面') || html.includes('旧摘要'))) {

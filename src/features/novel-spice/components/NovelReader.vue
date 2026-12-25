@@ -6,6 +6,7 @@ import { buildDisplayBlocks, clampAnchor } from '../model';
 const props = defineProps<{ controller: NovelSpiceFeatureController }>();
 
 type ReaderFontKey = 'system' | 'serif' | 'kai';
+type ReaderBackgroundId = 'auto' | 'white' | 'paper' | 'green' | 'cream' | 'blue' | 'pink';
 
 interface ReaderPrefs {
     fontSize: number;
@@ -14,7 +15,26 @@ interface ReaderPrefs {
     pagePadding: number;
     firstLineIndent: boolean;
     fontFamily: ReaderFontKey;
+    background: ReaderBackgroundId;
 }
+
+interface ReaderBackgroundOption {
+    id: Exclude<ReaderBackgroundId, 'auto'>;
+    label: string;
+    swatch: string;
+    paper: string;
+    soft: string;
+    sheet: string;
+}
+
+const READER_BACKGROUND_OPTIONS: ReaderBackgroundOption[] = [
+    { id: 'white', label: '白色', swatch: '#ffffff', paper: '#ffffff', soft: '#f1f1f0', sheet: '#ffffff' },
+    { id: 'paper', label: '暖纸', swatch: '#f6f5f2', paper: '#f6f5f2', soft: '#eeece6', sheet: '#fbfaf7' },
+    { id: 'green', label: '浅绿', swatch: '#e8f0e2', paper: '#e8f0e2', soft: '#dee8d6', sheet: '#eff5ea' },
+    { id: 'cream', label: '米黄', swatch: '#f7efdf', paper: '#f7efdf', soft: '#eee4d1', sheet: '#fbf5e9' },
+    { id: 'blue', label: '浅蓝', swatch: '#e9f1f6', paper: '#e9f1f6', soft: '#dee9f0', sheet: '#f0f6fa' },
+    { id: 'pink', label: '淡粉', swatch: '#f7ebed', paper: '#f7ebed', soft: '#eee0e3', sheet: '#faf2f3' },
+];
 
 const READER_PREFS_KEY = 'novel-spice-reader-prefs-v1';
 
@@ -25,6 +45,7 @@ const DEFAULT_READER_PREFS: ReaderPrefs = {
     pagePadding: 24,
     firstLineIndent: true,
     fontFamily: 'system',
+    background: 'auto',
 };
 
 const READER_FONT_FAMILIES: Record<ReaderFontKey, string> = {
@@ -38,6 +59,55 @@ const READER_FONT_OPTIONS: Array<{ key: ReaderFontKey; label: string }> = [
     { key: 'serif', label: '宋体' },
     { key: 'kai', label: '楷体' },
 ];
+
+function isReaderBackgroundId(value: unknown): value is ReaderBackgroundId {
+    return value === 'auto' || READER_BACKGROUND_OPTIONS.some((option) => option.id === value);
+}
+
+function hexToRgba(hex: string, alpha: number): string {
+    const value = hex.replace('#', '');
+    if (value.length !== 6) {
+        return hex;
+    }
+    const red = Number.parseInt(value.slice(0, 2), 16);
+    const green = Number.parseInt(value.slice(2, 4), 16);
+    const blue = Number.parseInt(value.slice(4, 6), 16);
+    if ([red, green, blue].some((channel) => Number.isNaN(channel))) {
+        return hex;
+    }
+    return `rgba(${red}, ${green}, ${blue}, ${alpha})`;
+}
+
+function buildReaderBackgroundVars(id: ReaderBackgroundId): Record<string, string> {
+    if (id === 'auto') {
+        return {};
+    }
+    const option = READER_BACKGROUND_OPTIONS.find((entry) => entry.id === id);
+    if (!option) {
+        return {};
+    }
+    return {
+        '--ns-paper': option.paper,
+        '--ns-paper-soft': option.soft,
+        '--ns-paper-glass': hexToRgba(option.paper, 0.9),
+        '--ns-ink': '#1f1e1c',
+        '--ns-muted': '#8f8a80',
+        '--ns-subtle': '#b8b3a8',
+        '--ns-hairline': 'rgba(31, 30, 28, 0.08)',
+        '--ns-track': 'rgba(31, 30, 28, 0.1)',
+        '--ns-accent': '#4f7899',
+        '--ns-accent-soft': 'rgba(79, 120, 153, 0.12)',
+        '--ns-button-bg': '#4f7899',
+        '--ns-button-text': '#ffffff',
+        '--ns-enrich': '#8d6b3f',
+        '--ns-enrich-bg': 'rgba(141, 107, 63, 0.075)',
+        '--ns-enrich-border': 'rgba(141, 107, 63, 0.14)',
+        '--ns-sheet-bg': option.sheet,
+        '--ns-thumb-bg': '#ffffff',
+        '--ns-thumb-border': 'rgba(31, 30, 28, 0.12)',
+        '--ns-shadow': '0 14px 44px rgba(25, 22, 18, 0.18)',
+    };
+}
 
 function clampPrefNumber(value: unknown, min: number, max: number, fallback: number): number {
     if (typeof value !== 'number' || !Number.isFinite(value)) {
@@ -63,6 +133,7 @@ function loadReaderPrefs(): ReaderPrefs {
             pagePadding: clampPrefNumber(raw.pagePadding, 16, 36, defaults.pagePadding),
             firstLineIndent: typeof raw.firstLineIndent === 'boolean' ? raw.firstLineIndent : defaults.firstLineIndent,
             fontFamily: raw.fontFamily === 'serif' || raw.fontFamily === 'kai' ? raw.fontFamily : 'system',
+            background: isReaderBackgroundId(raw.background) ? raw.background : defaults.background,
         };
     } catch {
         return defaults;
@@ -81,13 +152,14 @@ watch(prefs, () => {
     }
 }, { deep: true });
 
-const readerStyle = computed(() => ({
+const readerStyle = computed<Record<string, string>>(() => ({
     '--ns-font-size': `${prefs.fontSize}px`,
     '--ns-line-height': String(prefs.lineHeight),
     '--ns-paragraph-gap': `${prefs.paragraphGap}em`,
     '--ns-page-padding': `${prefs.pagePadding}px`,
     '--ns-indent': prefs.firstLineIndent ? '2em' : '0',
     '--ns-font-family': READER_FONT_FAMILIES[prefs.fontFamily],
+    ...buildReaderBackgroundVars(prefs.background),
 }));
 
 function rangePercent(value: number, min: number, max: number): string {
@@ -97,6 +169,41 @@ function rangePercent(value: number, min: number, max: number): string {
 
 function resetReaderPrefs(): void {
     Object.assign(prefs, DEFAULT_READER_PREFS);
+}
+
+const COLLAPSED_INSERTIONS_KEY = 'novel-spice-reader-collapsed-v1';
+
+function loadCollapsedInsertionIds(): string[] {
+    if (typeof localStorage === 'undefined') {
+        return [];
+    }
+    try {
+        const raw = JSON.parse(localStorage.getItem(COLLAPSED_INSERTIONS_KEY) ?? '[]');
+        return Array.isArray(raw) ? raw.filter((item): item is string => typeof item === 'string') : [];
+    } catch {
+        return [];
+    }
+}
+
+const collapsedInsertions = reactive(new Set<string>(loadCollapsedInsertionIds()));
+
+function isInsertionCollapsed(insertionId: string): boolean {
+    return collapsedInsertions.has(insertionId);
+}
+
+function toggleInsertionCollapsed(insertionId: string): void {
+    if (collapsedInsertions.has(insertionId)) {
+        collapsedInsertions.delete(insertionId);
+    } else {
+        collapsedInsertions.add(insertionId);
+    }
+    try {
+        if (typeof localStorage !== 'undefined') {
+            localStorage.setItem(COLLAPSED_INSERTIONS_KEY, JSON.stringify([...collapsedInsertions]));
+        }
+    } catch {
+        // 本地存储不可用时只影响下次是否记住折叠状态
+    }
 }
 
 const novel = computed(() => props.controller.state.activeNovel);
@@ -457,7 +564,7 @@ function selectionPreview(text: string): string {
 </script>
 
 <template>
-  <div class="ns-reader" :style="readerStyle">
+  <div class="ns-reader" :style="readerStyle" :data-reader-bg="prefs.background">
     <template v-if="novel && chapter">
       <header class="ns-topbar" :class="{ 'ns-topbar--hidden': !chromeVisible }">
         <button class="ns-topbar-btn ns-back-btn" aria-label="返回书架" @click="closeBook">
@@ -528,16 +635,30 @@ function selectionPreview(text: string): string {
             <div
               v-else
               class="ns-insert-block"
+              :class="{ 'ns-insert-block--collapsed': isInsertionCollapsed(block.insertion.id) }"
               role="button"
               tabindex="0"
               @click="controller.openEditDialog(block.insertion.id)"
               @keydown.enter="controller.openEditDialog(block.insertion.id)"
             >
+              <button
+                class="ns-insert-toggle"
+                :class="{ 'is-collapsed': isInsertionCollapsed(block.insertion.id) }"
+                :aria-expanded="!isInsertionCollapsed(block.insertion.id)"
+                :aria-label="isInsertionCollapsed(block.insertion.id) ? '展开加料内容' : '折叠加料内容'"
+                @click.stop="toggleInsertionCollapsed(block.insertion.id)"
+                @keydown.enter.stop
+              >
+                <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                  <path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </button>
               <div class="ns-insert-meta">
                 <span class="ns-insert-tag">✦ 加料</span>
+                <span v-if="isInsertionCollapsed(block.insertion.id)" class="ns-insert-fold-hint">已折叠</span>
                 <span class="ns-insert-edit">轻点编辑</span>
               </div>
-              <p class="ns-insert-content">{{ block.insertion.content }}</p>
+              <p v-show="!isInsertionCollapsed(block.insertion.id)" class="ns-insert-content">{{ block.insertion.content }}</p>
             </div>
           </template>
 
@@ -617,12 +738,40 @@ function selectionPreview(text: string): string {
             <header class="ns-sheet-head">
               <div>
                 <h3>阅读设置</h3>
-                <p class="ns-sheet-sub">字号、行距、段距与字体</p>
+                <p class="ns-sheet-sub">背景、字号与间距</p>
               </div>
               <button class="ns-sheet-close" aria-label="关闭阅读设置" @click="settingsOpen = false">✕</button>
             </header>
 
             <div class="ns-settings-body">
+              <div class="ns-setting-block ns-bg-block">
+                <div class="ns-setting-label">
+                  <span>背景</span>
+                  <button
+                    class="ns-auto-bg-btn"
+                    :class="{ 'is-active': prefs.background === 'auto' }"
+                    :aria-pressed="prefs.background === 'auto'"
+                    @click="prefs.background = 'auto'"
+                  >
+                    跟随日夜
+                  </button>
+                </div>
+                <div class="ns-bg-grid" role="group" aria-label="背景颜色">
+                  <button
+                    v-for="option in READER_BACKGROUND_OPTIONS"
+                    :key="option.id"
+                    class="ns-bg-option"
+                    :class="{ 'is-active': prefs.background === option.id }"
+                    :aria-pressed="prefs.background === option.id"
+                    :aria-label="`背景：${option.label}`"
+                    @click="prefs.background = option.id"
+                  >
+                    <span class="ns-bg-swatch" :style="{ background: option.swatch }" aria-hidden="true"></span>
+                    <span class="ns-bg-label">{{ option.label }}</span>
+                  </button>
+                </div>
+              </div>
+
               <div class="ns-setting-block">
                 <div class="ns-setting-label">
                   <span>字号</span>
@@ -1138,15 +1287,65 @@ function selectionPreview(text: string): string {
   outline-offset: 2px;
 }
 
+.ns-insert-toggle {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ns-enrich);
+  opacity: 0.85;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.ns-insert-toggle svg {
+  transform: rotate(180deg);
+  transition: transform 0.18s ease;
+}
+
+.ns-insert-toggle.is-collapsed svg {
+  transform: rotate(0deg);
+}
+
+.ns-insert-toggle:active {
+  background: var(--ns-chip-hover, rgba(141, 107, 63, 0.1));
+}
+
 .ns-insert-meta {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
+  min-height: 16px;
   margin-bottom: 6px;
+  padding-left: 28px;
   font-family: var(--ttce-font-sans);
   user-select: none;
   -webkit-user-select: none;
+}
+
+.ns-insert-fold-hint {
+  font-size: 10.5px;
+  color: var(--ns-muted);
+  opacity: 0.8;
+}
+
+.ns-insert-block--collapsed {
+  min-height: 56px;
+  padding-top: 12px;
+  padding-bottom: 12px;
+}
+
+.ns-insert-block--collapsed .ns-insert-meta {
+  margin-bottom: 0;
 }
 
 .ns-insert-tag {
@@ -1157,6 +1356,7 @@ function selectionPreview(text: string): string {
 }
 
 .ns-insert-edit {
+  margin-left: auto;
   font-size: 10.5px;
   color: var(--ns-muted);
   opacity: 0.75;
@@ -1495,6 +1695,73 @@ function selectionPreview(text: string): string {
   gap: 12px;
   font-size: 13px;
   color: var(--ns-ink);
+}
+
+.ns-bg-block .ns-setting-label {
+  align-items: center;
+}
+
+.ns-auto-bg-btn {
+  min-height: 48px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--ns-hairline);
+  background: transparent;
+  color: var(--ns-muted);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.ns-auto-bg-btn.is-active {
+  border-color: transparent;
+  background: var(--ns-accent-soft);
+  color: var(--ns-accent);
+  font-weight: 600;
+}
+
+.ns-bg-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.ns-bg-option {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 72px;
+  padding: 8px 4px;
+  border: none;
+  border-radius: 14px;
+  background: transparent;
+  color: var(--ns-muted);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.ns-bg-swatch {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid rgba(31, 30, 28, 0.14);
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.35);
+  box-sizing: border-box;
+  transition: box-shadow 0.15s ease;
+}
+
+.ns-bg-option.is-active {
+  color: var(--ns-accent);
+  font-weight: 600;
+}
+
+.ns-bg-option.is-active .ns-bg-swatch {
+  box-shadow: 0 0 0 2px var(--ns-sheet-bg), 0 0 0 4px var(--ns-accent);
 }
 
 .ns-setting-value {
