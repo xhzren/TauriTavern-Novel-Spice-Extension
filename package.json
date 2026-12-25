@@ -1,14 +1,14 @@
 {
   "name": "tauritavern-novel-spice-extension",
   "private": true,
-  "version": "1.1.0",
+  "version": "1.2.0",
   "type": "module",
   "scripts": {
     "typecheck": "vue-tsc -b",
     "dev": "vite",
     "build": "npm run typecheck && vite build",
     "preview": "vite preview",
-    "test:logic": "mkdir -p node_modules/.cache && rolldown scripts/selftest.ts --format esm -o node_modules/.cache/selftest.mjs && node node_modules/.cache/selftest.mjs && rolldown scripts/selftest-storage.ts --format esm -o node_modules/.cache/selftest-storage.mjs && node node_modules/.cache/selftest-storage.mjs && rolldown scripts/selftest-controller.ts --format esm -o node_modules/.cache/selftest-controller.mjs && node node_modules/.cache/selftest-controller.mjs && rolldown scripts/selftest-characters.ts --format esm -o node_modules/.cache/selftest-characters.mjs && node node_modules/.cache/selftest-characters.mjs && rolldown scripts/selftest-controller-characters.ts --format esm -o node_modules/.cache/selftest-controller-characters.mjs && node node_modules/.cache/selftest-controller-characters.mjs"
+    "test:logic": "mkdir -p node_modules/.cache && rolldown scripts/selftest.ts --format esm -o node_modules/.cache/selftest.mjs && node node_modules/.cache/selftest.mjs && rolldown scripts/selftest-storage.ts --format esm -o node_modules/.cache/selftest-storage.mjs && node node_modules/.cache/selftest-storage.mjs && rolldown scripts/selftest-controller.ts --format esm -o node_modules/.cache/selftest-controller.mjs && node node_modules/.cache/selftest-controller.mjs && rolldown scripts/selftest-characters.ts --format esm -o node_modules/.cache/selftest-characters.mjs && node node_modules/.cache/selftest-characters.mjs && rolldown scripts/selftest-controller-characters.ts --format esm -o node_modules/.cache/selftest-controller-characters.mjs && node node_modules/.cache/selftest-controller-characters.mjs && rolldown scripts/selftest-character-generation.ts --format esm -o node_modules/.cache/selftest-character-generation.mjs && node node_modules/.cache/selftest-character-generation.mjs"
   },
   "dependencies": {
     "vue": "^3.5.30"

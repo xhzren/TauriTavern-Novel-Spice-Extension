@@ -287,9 +287,100 @@ assert.equal(baiReloaded.states[0].data.location, '书铺门口');
 const linReloaded = controller2.state.activeNovel!.characters.find((entry) => entry.id === lin.id)!;
 assert.equal(linReloaded.states.length, 0);
 
+// 新建角色的 AI 识别与档案生成（纯调用，不自动保存）
+responses.push(JSON.stringify([
+    { name: '林青', aliases: ['阿青'], reason: '已有角色' },
+    { name: '赵野', aliases: ['野哥'], reason: '新出现的人物' },
+]));
+const candidateList = await controller.identifyCharactersFromChapter(chapter12.id);
+assert.deepEqual(candidateList.map((entry) => entry.name), ['赵野']);
+const candidateRequest = calls.at(-1);
+assert.ok(candidateRequest.prompt.includes('【已有角色（不要重复列出）】'));
+assert.ok(candidateRequest.prompt.includes('林青'));
+assert.ok(candidateRequest.prompt.includes('第 12 章'));
+assert.ok(candidateRequest.prompt.includes(chapter12.title));
+assert.ok(candidateRequest.systemPrompt.includes('角色识别助手'));
+
+responses.push(JSON.stringify({
+    found: true,
+    name: '赵野',
+    aliases: ['野哥', '老赵'],
+    role: '配角',
+    summary: '书中第 12 章出现的新角色',
+    appearance: '高瘦，左眉有疤',
+    personality: '玩世不恭',
+    tags: ['新角色'],
+    state: {
+        status: '在书铺外等待',
+        location: '旧书铺外',
+        appearance: '高瘦，左眉有疤',
+        outfit: '黑色雨衣',
+    },
+    reason: '第12章原文',
+}));
+const generated = await controller.generateCharacterProfile(chapter12.id, '赵野', ['野哥']);
+assert.equal(generated.found, true);
+assert.equal(generated.profile?.name, '赵野');
+assert.deepEqual(generated.profile?.aliases, ['野哥', '老赵']);
+assert.equal(generated.profile?.appearance, '高瘦，左眉有疤');
+assert.equal(generated.profile?.role, '配角');
+assert.equal(generated.stateOverrides.status, '在书铺外等待');
+assert.equal(generated.stateOverrides.outfit, '黑色雨衣');
+assert.equal(generated.stateOverrides.appearance, undefined);
+const generationRequest = calls.at(-1);
+assert.ok(generationRequest.prompt.includes('【目标角色】赵野（别名：野哥）'));
+assert.ok(generationRequest.prompt.includes('【原文材料'));
+assert.ok(generationRequest.prompt.includes('林青、苏晴和小白在第1章出现。'));
+assert.ok(generationRequest.prompt.includes('【章节标题线索（截至目标章节）】'));
+assert.ok(generationRequest.systemPrompt.includes('角色档案整理助手'));
+await assert.rejects(
+    () => controller.generateCharacterProfile(chapter12.id, '   ', []),
+    /请先填写角色名称/,
+);
+assert.equal(
+    controller.state.activeNovel!.characters.some((entry) => entry.name === '赵野'),
+    false,
+    'AI profile generation must not auto-save',
+);
+
+// 保存新角色时把 AI 初始状态一并写入
+const zhaoCharacter = createNovelCharacter();
+Object.assign(zhaoCharacter, {
+    name: '赵野',
+    aliases: ['野哥', '老赵'],
+    role: '配角',
+    summary: generated.profile?.summary,
+    appearance: generated.profile?.appearance,
+    states: [{
+        id: createId('cst'),
+        chapterId: chapter12.id,
+        anchor: null,
+        source: 'ai',
+        note: 'AI 生成角色时的初始状态',
+        data: generated.stateOverrides,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+    }],
+});
+assert.equal(await controller.saveCharacter(zhaoCharacter), true);
+const savedZhao = controller.state.activeNovel!.characters.find((entry) => entry.name === '赵野');
+assert.ok(savedZhao);
+assert.equal(savedZhao!.states.length, 1);
+assert.equal(savedZhao!.states[0].chapterId, chapter12.id);
+assert.equal(savedZhao!.states[0].source, 'ai');
+
+const controller3 = createNovelSpiceController({ host } as any);
+await controller3.activate();
+await controller3.openNovel(seedNovel.id);
+const zhaoReloaded = controller3.state.activeNovel!.characters.find((entry) => entry.name === '赵野');
+assert.ok(zhaoReloaded);
+assert.equal(zhaoReloaded!.states.length, 1);
+assert.equal(zhaoReloaded!.states[0].data.outfit, '黑色雨衣');
+
 console.log('controller characters selftest ok:', {
-    characters: controller2.state.activeNovel!.characters.length,
+    characters: controller3.state.activeNovel!.characters.length,
     planSize: dialog.characterPlan.length,
     aiCalls: calls.length,
     baiStates: baiReloaded.states.length,
+    zhaoStates: zhaoReloaded!.states.length,
 });

@@ -63,7 +63,7 @@ const busy = computed(() => Boolean(props.controller.state.busyLabel));
               <span class="ns-hint">最近状态与当前章节相差不超过这么多章时自动使用</span>
             </label>
             <label class="ns-field">
-              <span class="ns-label">建立状态时发送的原文上限（字）</span>
+              <span class="ns-label">角色 AI 发送的原文上限（字）</span>
               <input
                 v-model.number="draft.characterStateContextChars"
                 class="ns-input"
@@ -72,7 +72,7 @@ const busy = computed(() => Boolean(props.controller.state.busyLabel));
                 max="60000"
                 step="1000"
               >
-              <span class="ns-hint">超出时只节选与角色相关的段落和当前章节前半段</span>
+              <span class="ns-hint">用于新建角色与建立状态；超出时保留当前章节、首次出场章节和最近章节的相关节选</span>
             </label>
           </div>
           <label class="ns-field">

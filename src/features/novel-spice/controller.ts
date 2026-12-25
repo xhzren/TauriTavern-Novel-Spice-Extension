@@ -29,10 +29,16 @@ import {
     type NovelCharacter,
 } from './characters';
 import {
+    buildCharacterCandidatePrompt,
+    buildCharacterProfilePrompt,
     buildCharacterReferenceBlock,
     buildCharacterStatePrompt,
     findLatestCharacterStateInfo,
+    parseCharacterCandidateResponse,
+    parseCharacterGenerationResponse,
     parseCharacterStateResponse,
+    type CharacterCandidate,
+    type CharacterGenerationResult,
 } from './characterAi';
 import { buildEnrichmentPrompt, cleanAiOutput } from './prompt';
 import { applyCurrentPreset } from './preset';
@@ -172,6 +178,8 @@ export interface NovelSpiceFeatureController extends CreatorFeatureController {
     // 角色库
     openCharacterManager(): void;
     closeCharacterManager(): void;
+    identifyCharactersFromChapter(chapterId: string): Promise<CharacterCandidate[]>;
+    generateCharacterProfile(chapterId: string, name: string, aliases: string[]): Promise<CharacterGenerationResult>;
     saveCharacter(character: NovelCharacter): Promise<boolean>;
     deleteCharacter(characterId: string): Promise<boolean>;
     saveCharacterState(characterId: string, state: CharacterState): Promise<boolean>;
@@ -1305,6 +1313,79 @@ export function createNovelSpiceController(context: CreatorRuntimeContext): Nove
                     dialog.characterBusyId = null;
                 }
             }
+        },
+
+        async identifyCharactersFromChapter(chapterId) {
+            const novel = state.activeNovel;
+            if (!novel) {
+                throw new Error('请先打开一本小说。');
+            }
+            if (!novel.chapters.some((chapter) => chapter.id === chapterId)) {
+                throw new Error('没有找到这个章节。');
+            }
+            if (state.busyLabel || state.dialog?.isGenerating || state.dialog?.characterBusyId) {
+                throw new Error('当前有操作正在进行，请稍后再试。');
+            }
+            const focusAnchor = chapterId === state.activeChapterId
+                ? state.memory?.scrollAnchor ?? null
+                : null;
+            const request = buildCharacterCandidatePrompt({
+                book: novel,
+                chapterId,
+                existingNames: novel.characters.flatMap((character) => [character.name, ...character.aliases]),
+                maxContextChars: state.settings.characterStateContextChars,
+                focusAnchor,
+            });
+            const raw = await context.host.generateText({
+                systemPrompt: request.systemPrompt,
+                prompt: request.prompt,
+            });
+            const candidates = parseCharacterCandidateResponse(raw);
+            const existingTokens = new Set(
+                novel.characters
+                    .flatMap((character) => [character.name, ...character.aliases])
+                    .map((token) => token.trim().toLocaleLowerCase())
+                    .filter(Boolean),
+            );
+            return candidates
+                .filter((candidate) => ![
+                    candidate.name,
+                    ...candidate.aliases,
+                ].some((token) => existingTokens.has(token.toLocaleLowerCase())))
+                .slice(0, 8);
+        },
+
+        async generateCharacterProfile(chapterId, name, aliases) {
+            const novel = state.activeNovel;
+            if (!novel) {
+                throw new Error('请先打开一本小说。');
+            }
+            if (!novel.chapters.some((chapter) => chapter.id === chapterId)) {
+                throw new Error('没有找到这个章节。');
+            }
+            if (state.busyLabel || state.dialog?.isGenerating || state.dialog?.characterBusyId) {
+                throw new Error('当前有操作正在进行，请稍后再试。');
+            }
+            const targetName = name.trim();
+            if (!targetName) {
+                throw new Error('请先填写角色名称，或先让 AI 从本章识别角色。');
+            }
+            const targetAliases = aliases.map((alias) => alias.trim()).filter(Boolean);
+            const request = buildCharacterProfilePrompt({
+                book: novel,
+                targetChapterId: chapterId,
+                name: targetName,
+                aliases: targetAliases,
+                maxContextChars: state.settings.characterStateContextChars,
+            });
+            const raw = await context.host.generateText({
+                systemPrompt: request.systemPrompt,
+                prompt: request.prompt,
+            });
+            return parseCharacterGenerationResponse(raw, {
+                name: targetName,
+                aliases: targetAliases,
+            });
         },
 
         openCharacterManager() {

@@ -2,6 +2,7 @@ import { clampAnchor, type NovelBook } from './model';
 import {
     CHARACTER_STATE_FIELD_KEYS,
     CHARACTER_STATE_FIELD_LABELS,
+    createNovelCharacter,
     formatChapterOptionLabel,
     getChapterIndexById,
     getCharacterBaseStateData,
@@ -9,6 +10,7 @@ import {
     getCharacterStateChapterIndex,
     getLatestCharacterStateAtChapter,
     hasCharacterStateOverrides,
+    normalizeNovelCharacter,
     pickChangedCharacterStateFields,
     resolveCharacterStateData,
     type CharacterState,
@@ -461,5 +463,579 @@ export function findLatestCharacterStateInfo(
         latest,
         gap: currentIndex >= 0 && stateIndex >= 0 ? currentIndex - stateIndex : null,
         chapterIndex: stateIndex >= 0 ? stateIndex : null,
+    };
+}
+
+/* ------------------------------------------------------------------ */
+/* 新建角色：从章节识别与生成档案                                       */
+/* ------------------------------------------------------------------ */
+
+export const CHARACTER_CANDIDATE_SYSTEM_PROMPT = `你是小说角色识别助手。请从给出的章节原文节选中找出有名字或称呼的人物，输出可供用户创建新角色条目的候选列表。
+
+只输出一个 JSON 数组（不要 Markdown 代码块、不要解释、不要思考过程），最多 8 项，按在本段原文中的重要程度排序：
+[{"name": "最常用的名字", "aliases": ["别名", "称呼"], "reason": "一句话依据（30 字以内）"}]
+
+规则：
+1. 只列出原文中明确出现、可以指认的人物；不要把地名、组织名、物品名当作人物。
+2. 排除“已有角色”名单里的人物（包括其别名）；如果没有可列出的新人物，输出 []。
+3. 只根据原文，不要猜测没有出现的设定。
+4. name 优先使用全名；没有全名时使用原文中最稳定的称呼。`;
+
+export const DEFAULT_CHARACTER_GENERATION_SYSTEM_PROMPT = `你是小说角色档案整理助手。请根据“目标角色”和下方提供的章节原文节选，为该角色生成角色档案，并给出截至目标章节末尾的初始状态。只能使用原文中有依据的信息；没有依据的字段留空字符串，不要编造。
+
+只输出一个 JSON 对象（不要 Markdown 代码块、不要解释或思考过程）：
+{
+  "found": true,
+  "name": "角色名",
+  "aliases": ["别名"],
+  "role": "定位（主角/配角/反派等）",
+  "summary": "1-2 句概括",
+  "identity": "身份/出身/所属",
+  "appearance": "基础外貌/体征",
+  "outfit": "常见衣着",
+  "personality": "性格/行为准则",
+  "speechStyle": "说话方式/口头禅",
+  "abilities": "能力/技能/弱点",
+  "motivation": "目标/动机/恐惧",
+  "relations": "与重要人物的关系",
+  "notes": "其他补充",
+  "tags": ["标签"],
+  "state": {
+    "status": "处境/健康",
+    "location": "位置",
+    "identity": "身份",
+    "appearance": "外貌",
+    "outfit": "衣着",
+    "personality": "性格",
+    "abilities": "能力",
+    "knowledge": "已知信息",
+    "goal": "当前目标",
+    "relations": "关系",
+    "notes": "其他重要事项"
+  },
+  "reason": "简短依据"
+}
+如果提供的原文中没有该角色，返回 {"found": false, "reason": "原文中没有找到该角色"}。
+
+规则：
+1. 档案描述要归纳原文，不要大段照抄；无法确定的字段留空，不要补写臆测设定。
+2. state 表示截至目标章节末尾（以提供的原文为准）的当前状态。同名状态字段如与档案不同，填写当前值；与档案相同或没有信息时可以留空。
+3. 参考“章节标题线索”和原文节选；原文被省略的部分不要凭空补完。
+4. 只使用目标章节及之前的内容，不要提前写之后的发展。`;
+
+export interface CharacterCandidate {
+    name: string;
+    aliases: string[];
+    reason: string;
+}
+
+export type CharacterGenerationProfile = Pick<
+    NovelCharacter,
+    | 'name'
+    | 'aliases'
+    | 'role'
+    | 'summary'
+    | 'identity'
+    | 'appearance'
+    | 'outfit'
+    | 'personality'
+    | 'speechStyle'
+    | 'abilities'
+    | 'motivation'
+    | 'relations'
+    | 'notes'
+    | 'tags'
+>;
+
+export interface CharacterGenerationResult {
+    found: boolean;
+    reason: string;
+    profile: CharacterGenerationProfile | null;
+    stateOverrides: CharacterStateOverrides;
+}
+
+export interface CharacterCandidatePromptOptions {
+    book: NovelBook;
+    chapterId: string;
+    existingNames: string[];
+    maxContextChars: number;
+    /** 当前阅读位置（章节内字符偏移），用于超长章节的节选窗口。 */
+    focusAnchor?: number | null;
+}
+
+export interface CharacterCandidatePrompt {
+    systemPrompt: string;
+    prompt: string;
+    materialChars: number;
+}
+
+export interface CharacterProfilePromptOptions {
+    book: NovelBook;
+    targetChapterId: string;
+    name: string;
+    aliases?: string[];
+    maxContextChars: number;
+}
+
+export interface CharacterProfilePrompt {
+    systemPrompt: string;
+    prompt: string;
+    materialChars: number;
+}
+
+export interface CharacterProfileMaterialOptions {
+    book: NovelBook;
+    targetChapterId: string;
+    tokens: string[];
+    maxChars: number;
+}
+
+function normalizeMaterialTokens(tokens: string[]): string[] {
+    return [...new Set(tokens.map((token) => token.trim().toLocaleLowerCase()).filter(Boolean))];
+}
+
+function chapterContainsAnyToken(text: string, tokens: string[]): boolean {
+    const haystack = text.toLocaleLowerCase();
+    return tokens.some((token) => haystack.includes(token));
+}
+
+/**
+ * 识别角色时只需要目标章节本身。章节过长时只截取当前阅读位置附近的一段。
+ */
+export function buildCharacterCandidateMaterial(
+    book: NovelBook,
+    chapterId: string,
+    maxChars: number,
+    focusAnchor: number | null = null,
+): string {
+    const index = getChapterIndexById(book, chapterId);
+    if (index < 0) {
+        return '';
+    }
+    const chapter = book.chapters[index];
+    const header = (excerpt: boolean) => `【第 ${index + 1} 章《${chapter.title}》${excerpt ? '（节选）' : ''}】`;
+    const budget = Math.max(600, Math.floor(maxChars));
+    const text = chapter.text;
+    if (text.length + header(false).length + 2 <= budget) {
+        return `${header(false)}\n${text}`;
+    }
+
+    const limit = Math.max(300, budget - header(true).length - 4);
+    let start = 0;
+    let end = text.length;
+    if (focusAnchor !== null && focusAnchor > 0) {
+        const anchor = clampAnchor(focusAnchor, text.length);
+        start = Math.max(0, anchor - Math.floor(limit * 0.35));
+        const lineStart = text.lastIndexOf('\n', start);
+        if (lineStart >= 0) {
+            start = lineStart + 1;
+        }
+        end = Math.min(text.length, start + limit);
+        if (end >= text.length - 20) {
+            end = text.length;
+            if (end - start > limit) {
+                start = Math.max(0, end - limit);
+            }
+        }
+    } else {
+        end = Math.min(text.length, limit);
+    }
+    let excerpt = text.slice(start, end);
+    if (start > 0) {
+        excerpt = `……${excerpt}`;
+    }
+    if (end < text.length) {
+        excerpt = `${excerpt}……`;
+    }
+    return `${header(true)}\n${excerpt}`;
+}
+
+function formatChapterMaterial(book: NovelBook, index: number, text: string, excerpt: boolean): string {
+    const chapter = book.chapters[index];
+    return `【第 ${index + 1} 章《${chapter.title}》${excerpt ? '（节选）' : ''}】\n${text}`;
+}
+
+function buildTargetChapterExcerpt(text: string, tokens: string[], limit: number): string {
+    if (text.length <= limit) {
+        return text;
+    }
+    const relevantLimit = Math.max(200, Math.floor(limit * 0.7));
+    let head = tokens.length > 0 ? buildRelevantExcerpt(text, tokens, relevantLimit) : '';
+    if (!head) {
+        return takeTail(text, limit);
+    }
+    const remaining = limit - head.length - 10;
+    if (remaining > 300) {
+        const tail = takeTail(text, remaining);
+        const tailCore = tail.replace(/^……/, '').trimEnd().slice(-120);
+        if (tailCore && !head.includes(tailCore)) {
+            const combined = `${head}\n……\n${tail}`;
+            if (combined.length <= limit + 40) {
+                head = combined;
+            }
+        }
+    }
+    return head.length > limit + 60 ? `……${head.slice(-limit)}` : head;
+}
+
+/**
+ * 为新角色生成档案挑选原文：
+ * - 短篇能装下时发送目标章节及之前全部原文；
+ * - 超长时优先完整保留目标章节，再保留角色首次出场章节与最近出现的章节节选，
+ *   每个节选带前后段落，章节之间用标题分隔；省略处由目录与“……”提示。
+ */
+export function buildCharacterProfileMaterial(options: CharacterProfileMaterialOptions): string {
+    const { book } = options;
+    const targetIndex = getChapterIndexById(book, options.targetChapterId);
+    if (targetIndex < 0) {
+        return '';
+    }
+    const tokens = normalizeMaterialTokens(options.tokens);
+    const maxChars = Math.max(800, Math.floor(options.maxChars));
+    const chapters = book.chapters.slice(0, targetIndex + 1);
+    const fullText = chapters
+        .map((chapter, index) => formatChapterMaterial(book, index, chapter.text, false))
+        .join('\n\n');
+    if (fullText.length <= maxChars) {
+        return fullText;
+    }
+
+    const selected = new Map<number, { text: string; excerpt: boolean }>();
+    let remaining = maxChars;
+    const tryAdd = (index: number, text: string, excerpt: boolean): boolean => {
+        if (!text.trim()) {
+            return false;
+        }
+        const cost = formatChapterMaterial(book, index, text, excerpt).length + 4;
+        if (cost > remaining) {
+            return false;
+        }
+        selected.set(index, { text, excerpt });
+        remaining -= cost;
+        return true;
+    };
+
+    const targetChapter = book.chapters[targetIndex];
+    const targetHeaderCost = formatChapterMaterial(book, targetIndex, '', true).length + 4;
+    const targetBudget = Math.max(300, Math.min(maxChars - targetHeaderCost, Math.floor(maxChars * 0.6)));
+    const targetText = targetChapter.text.length <= targetBudget
+        ? targetChapter.text
+        : buildTargetChapterExcerpt(targetChapter.text, tokens, targetBudget);
+    tryAdd(targetIndex, targetText, targetText.trim() !== targetChapter.text.trim());
+
+    if (tokens.length > 0) {
+        const mentionIndices: number[] = [];
+        for (let index = 0; index < targetIndex; index += 1) {
+            if (chapterContainsAnyToken(book.chapters[index].text, tokens)) {
+                mentionIndices.push(index);
+            }
+        }
+
+        const addMention = (index: number, cap: number) => {
+            if (selected.has(index) || remaining < 400) {
+                return;
+            }
+            const headerCost = formatChapterMaterial(book, index, '', true).length + 4;
+            const limit = Math.min(cap, remaining - headerCost);
+            if (limit < 200) {
+                return;
+            }
+            const excerpt = buildRelevantExcerpt(book.chapters[index].text, tokens, limit);
+            if (excerpt) {
+                tryAdd(index, excerpt, true);
+            }
+        };
+
+        if (mentionIndices.length > 0) {
+            // 首次出场章节保留角色身份/外貌等基础信息
+            addMention(mentionIndices[0], 3000);
+            // 再从最近出现的章节往前填充
+            for (let cursor = mentionIndices.length - 1; cursor >= 1; cursor -= 1) {
+                if (remaining < 400) {
+                    break;
+                }
+                addMention(mentionIndices[cursor], 2500);
+            }
+        }
+
+        const hasEarlierMention = [...selected.keys()].some((index) => index !== targetIndex);
+        if (!hasEarlierMention && targetIndex > 0 && remaining > 500) {
+            const prevIndex = targetIndex - 1;
+            const headerCost = formatChapterMaterial(book, prevIndex, '', true).length + 4;
+            const limit = Math.min(1000, remaining - headerCost);
+            if (limit > 0) {
+                tryAdd(prevIndex, takeTail(book.chapters[prevIndex].text, limit), true);
+            }
+        }
+    } else if (targetIndex > 0) {
+        const prevIndex = targetIndex - 1;
+        const headerCost = formatChapterMaterial(book, prevIndex, '', true).length + 4;
+        const limit = Math.min(2000, remaining - headerCost);
+        if (limit > 0) {
+            tryAdd(prevIndex, takeTail(book.chapters[prevIndex].text, limit), true);
+        }
+    }
+
+    return [...selected.entries()]
+        .sort((left, right) => left[0] - right[0])
+        .map(([index, entry]) => formatChapterMaterial(book, index, entry.text, entry.excerpt))
+        .join('\n\n');
+}
+
+function buildChapterTitleClue(book: NovelBook, targetIndex: number): string {
+    const lines = book.chapters
+        .slice(0, targetIndex + 1)
+        .map((chapter, index) => `第 ${index + 1} 章《${chapter.title}》`);
+    const text = lines.join('；');
+    return text.length > 1500 ? `${text.slice(0, 1500)}……` : text;
+}
+
+export function buildCharacterCandidatePrompt(options: CharacterCandidatePromptOptions): CharacterCandidatePrompt {
+    const chapterIndex = getChapterIndexById(options.book, options.chapterId);
+    const material = buildCharacterCandidateMaterial(
+        options.book,
+        options.chapterId,
+        options.maxContextChars,
+        options.focusAnchor ?? null,
+    );
+    const chapter = chapterIndex >= 0 ? options.book.chapters[chapterIndex] : null;
+    const chapterLabel = chapter && chapterIndex >= 0
+        ? `第 ${chapterIndex + 1} 章《${chapter.title}》`
+        : '未知章节';
+    const existing = options.existingNames.map((name) => name.trim()).filter(Boolean);
+    const existingText = existing.length > 0
+        ? existing.slice(0, 100).join('、') + (existing.length > 100 ? ' 等' : '')
+        : '（无）';
+    return {
+        systemPrompt: CHARACTER_CANDIDATE_SYSTEM_PROMPT,
+        prompt: [
+            `【书名】《${options.book.title}》`,
+            `【章节】${chapterLabel}`,
+            `【已有角色（不要重复列出）】\n${existingText}`,
+            `【本章原文（可能是节选；……表示省略）】\n${material || '（无）'}`,
+            '请列出可新建为角色条目的候选人物，只返回 JSON 数组。',
+        ].join('\n\n'),
+        materialChars: material.length,
+    };
+}
+
+export function buildCharacterProfilePrompt(options: CharacterProfilePromptOptions): CharacterProfilePrompt {
+    const targetIndex = getChapterIndexById(options.book, options.targetChapterId);
+    const aliases = (options.aliases ?? []).map((alias) => alias.trim()).filter(Boolean);
+    const material = buildCharacterProfileMaterial({
+        book: options.book,
+        targetChapterId: options.targetChapterId,
+        tokens: [options.name, ...aliases],
+        maxChars: options.maxContextChars,
+    });
+    const chapter = targetIndex >= 0 ? options.book.chapters[targetIndex] : null;
+    const chapterLabel = chapter && targetIndex >= 0
+        ? `第 ${targetIndex + 1} 章《${chapter.title}》`
+        : '未知章节';
+    const aliasText = aliases.length > 0 ? `（别名：${aliases.join('、')}）` : '';
+    const titleClue = targetIndex >= 0 ? buildChapterTitleClue(options.book, targetIndex) : '（无）';
+    return {
+        systemPrompt: DEFAULT_CHARACTER_GENERATION_SYSTEM_PROMPT,
+        prompt: [
+            `【书名】《${options.book.title}》`,
+            `【目标角色】${options.name}${aliasText}`,
+            `【目标章节】${chapterLabel}（初始状态的时间点：该章末尾）`,
+            `【章节标题线索（截至目标章节）】\n${titleClue}`,
+            `【原文材料（含目标章节；超长时为角色相关章节节选，……表示省略）】\n${material || '（没有找到该角色的相关原文）'}`,
+            '请根据以上原文生成角色档案与初始状态，只返回 JSON 对象。',
+        ].join('\n\n'),
+        materialChars: material.length,
+    };
+}
+
+function stripAiJsonWrapping(raw: string): string {
+    let text = raw.trim();
+    text = text.replace(/<(think|thinking|reasoning)>[\s\S]*?<\/\1>/gi, '').trim();
+    const fenceMatch = text.match(/^```(?:json)?\s*\n?([\s\S]*?)\n?```$/i);
+    if (fenceMatch) {
+        text = fenceMatch[1].trim();
+    }
+    return text;
+}
+
+function parseJsonPayload(raw: string): unknown {
+    const text = stripAiJsonWrapping(raw);
+    const firstObject = text.indexOf('{');
+    const firstArray = text.indexOf('[');
+    let start = -1;
+    let closing = '}';
+    if (firstObject >= 0 && (firstArray < 0 || firstObject < firstArray)) {
+        start = firstObject;
+        closing = '}';
+    } else if (firstArray >= 0) {
+        start = firstArray;
+        closing = ']';
+    }
+    if (start < 0) {
+        throw new Error(`AI 返回的内容不是有效 JSON：${text.slice(0, 180)}`);
+    }
+    const end = text.lastIndexOf(closing);
+    if (end <= start) {
+        throw new Error(`AI 返回的内容不是有效 JSON：${text.slice(0, 180)}`);
+    }
+    const payload = text.slice(start, end + 1);
+    try {
+        return JSON.parse(payload);
+    } catch {
+        throw new Error(`AI 返回的内容不是有效 JSON：${payload.slice(0, 180)}`);
+    }
+}
+
+function readShortString(value: unknown): string {
+    return typeof value === 'string' ? value.trim() : '';
+}
+
+function readStringList(value: unknown): string[] {
+    if (!Array.isArray(value)) {
+        return [];
+    }
+    const result: string[] = [];
+    const seen = new Set<string>();
+    for (const entry of value) {
+        if (typeof entry !== 'string') {
+            continue;
+        }
+        const text = entry.trim();
+        if (!text || seen.has(text)) {
+            continue;
+        }
+        seen.add(text);
+        result.push(text);
+    }
+    return result;
+}
+
+export function parseCharacterCandidateResponse(raw: string): CharacterCandidate[] {
+    const parsed = parseJsonPayload(raw);
+    let list: unknown[] | null = null;
+    if (Array.isArray(parsed)) {
+        list = parsed;
+    } else if (parsed && typeof parsed === 'object' && Array.isArray((parsed as Record<string, unknown>).characters)) {
+        list = (parsed as Record<string, unknown>).characters as unknown[];
+    }
+    if (!list) {
+        throw new Error('AI 返回的角色候选不是 JSON 数组。');
+    }
+
+    const candidates: CharacterCandidate[] = [];
+    const seen = new Set<string>();
+    for (const entry of list) {
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+            continue;
+        }
+        const record = entry as Record<string, unknown>;
+        const name = readShortString(record.name).slice(0, 120);
+        if (!name || seen.has(name)) {
+            continue;
+        }
+        seen.add(name);
+        candidates.push({
+            name,
+            aliases: readStringList(record.aliases).filter((alias) => alias !== name).slice(0, 20),
+            reason: readShortString(record.reason),
+        });
+        if (candidates.length >= 8) {
+            break;
+        }
+    }
+    return candidates;
+}
+
+export function parseCharacterGenerationResponse(
+    raw: string,
+    fallback: { name: string; aliases?: string[] },
+): CharacterGenerationResult {
+    const parsed = parseJsonPayload(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('AI 返回的角色档案不是 JSON 对象。');
+    }
+    const record = parsed as Record<string, unknown>;
+    const flag = record.found;
+    let found: boolean;
+    if (typeof flag === 'boolean') {
+        found = flag;
+    } else if (flag === 'true' || flag === 'false') {
+        found = flag === 'true';
+    } else if (flag === undefined) {
+        const hasProfile = ['name', 'summary', 'identity', 'appearance', 'personality'].some((key) => (
+            readShortString(record[key]).length > 0
+        )) || Boolean(record.state);
+        found = hasProfile;
+    } else {
+        throw new Error('AI 返回的角色档案缺少布尔字段 found。');
+    }
+
+    const reason = readShortString(record.reason);
+    if (!found) {
+        return {
+            found: false,
+            reason: reason || '原文中没有找到该角色',
+            profile: null,
+            stateOverrides: {},
+        };
+    }
+
+    const fallbackName = fallback.name.trim();
+    const rawName = readShortString(record.name);
+    const name = fallbackName || rawName;
+    if (!name) {
+        return {
+            found: false,
+            reason: reason || 'AI 没有返回可用的角色名',
+            profile: null,
+            stateOverrides: {},
+        };
+    }
+
+    const fallbackAliases = (fallback.aliases ?? []).map((alias) => alias.trim()).filter(Boolean);
+    const rawAliases = readStringList(record.aliases);
+    const template = createNovelCharacter();
+    const normalized = normalizeNovelCharacter({
+        ...record,
+        id: template.id,
+        name,
+        aliases: [...fallbackAliases, ...rawAliases],
+        states: [],
+    });
+    if (!normalized) {
+        return {
+            found: false,
+            reason: reason || 'AI 返回的角色档案无法解析',
+            profile: null,
+            stateOverrides: {},
+        };
+    }
+
+    const profile: CharacterGenerationProfile = {
+        name: normalized.name,
+        aliases: normalized.aliases,
+        role: normalized.role,
+        summary: normalized.summary,
+        identity: normalized.identity,
+        appearance: normalized.appearance,
+        outfit: normalized.outfit,
+        personality: normalized.personality,
+        speechStyle: normalized.speechStyle,
+        abilities: normalized.abilities,
+        motivation: normalized.motivation,
+        relations: normalized.relations,
+        notes: normalized.notes,
+        tags: normalized.tags,
+    };
+
+    const stateOverrides = record.state && typeof record.state === 'object' && !Array.isArray(record.state)
+        ? pickChangedCharacterStateFields(record.state, getCharacterBaseStateData(normalized))
+        : {};
+
+    return {
+        found: true,
+        reason,
+        profile,
+        stateOverrides,
     };
 }

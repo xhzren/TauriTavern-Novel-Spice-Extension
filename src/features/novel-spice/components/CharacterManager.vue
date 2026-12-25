@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
+import { createId } from '../model';
+import type { CharacterCandidate } from '../characterAi';
 import type { NovelSpiceFeatureController } from '../controller';
 import {
     CHARACTER_STATE_FIELD_KEYS,
@@ -57,10 +59,19 @@ const error = ref('');
 const pendingDiscard = ref<PendingDiscard>(null);
 const deleteCharacterConfirm = ref(false);
 const deletingStateId = ref<string | null>(null);
+const aiBusy = ref(false);
+const aiError = ref('');
+const aiMessage = ref('');
+const aiChapterId = ref('');
+const candidates = ref<CharacterCandidate[]>([]);
+const pendingInitialState = ref<{ chapterId: string; note: string; data: CharacterState['data'] } | null>(null);
+const includeInitialState = ref(true);
 
 const novel = computed(() => props.controller.state.activeNovel);
 const characters = computed(() => novel.value?.characters ?? []);
 const saving = computed(() => Boolean(props.controller.state.busyLabel));
+const busy = computed(() => saving.value || aiBusy.value);
+const canGenerateProfile = computed(() => Boolean(characterDraft.value?.name.trim()) && !busy.value);
 const currentCharacter = computed<NovelCharacter | null>(() => {
     if (!novel.value || !currentCharacterId.value) {
         return null;
@@ -104,6 +115,24 @@ function characterSnapshot(): string {
     });
 }
 
+function resetAiState(): void {
+    aiBusy.value = false;
+    aiError.value = '';
+    aiMessage.value = '';
+    candidates.value = [];
+    pendingInitialState.value = null;
+    includeInitialState.value = true;
+    const chapters = novel.value?.chapters ?? [];
+    const activeChapterId = props.controller.state.activeChapterId;
+    aiChapterId.value = chapters.some((chapter) => chapter.id === activeChapterId)
+        ? activeChapterId!
+        : chapters[chapters.length - 1]?.id ?? '';
+}
+
+function readErrorMessage(caught: unknown): string {
+    return caught instanceof Error ? caught.message : String(caught);
+}
+
 function syncCharacterForm(character: NovelCharacter): void {
     characterDraft.value = cloneCharacter(character);
     aliasesText.value = character.aliases.join('，');
@@ -131,6 +160,7 @@ function stateCountLabel(character: NovelCharacter): string {
 
 function openCharacter(character: NovelCharacter): void {
     clearMessages();
+    resetAiState();
     view.value = 'character';
     syncCharacterForm(character);
 }
@@ -144,10 +174,12 @@ function newCharacter(): void {
     aliasesText.value = '';
     tagsText.value = '';
     characterBaseline.value = characterSnapshot();
+    resetAiState();
 }
 
 function backToList(): void {
     clearMessages();
+    resetAiState();
     view.value = 'list';
     currentCharacterId.value = null;
     characterDraft.value = null;
@@ -194,7 +226,7 @@ function requestBack(): void {
 }
 
 function attemptClose(): void {
-    if (saving.value) {
+    if (busy.value) {
         return;
     }
     if ((view.value === 'state' && stateDirty.value) || (view.value === 'character' && characterDirty.value)) {
@@ -205,9 +237,111 @@ function attemptClose(): void {
     props.controller.closeCharacterManager();
 }
 
+async function identifyCandidates(): Promise<void> {
+    if (busy.value || !aiChapterId.value) {
+        return;
+    }
+    aiBusy.value = true;
+    aiError.value = '';
+    aiMessage.value = '';
+    candidates.value = [];
+    pendingInitialState.value = null;
+    try {
+        const found = await props.controller.identifyCharactersFromChapter(aiChapterId.value);
+        candidates.value = found;
+        if (found.length === 0) {
+            aiMessage.value = '没有识别到角色库之外的新角色。可以填写名称/别名后直接生成档案，或换一个章节再试。';
+        }
+    } catch (caught) {
+        aiError.value = readErrorMessage(caught);
+    } finally {
+        aiBusy.value = false;
+    }
+}
+
+async function generateProfileFor(nameOverride?: string): Promise<void> {
+    const draft = characterDraft.value;
+    if (!draft || busy.value || !aiChapterId.value) {
+        return;
+    }
+    const name = (nameOverride ?? draft.name).trim();
+    if (!name) {
+        aiError.value = '请先填写角色名称，或点击“从本章识别角色”。';
+        return;
+    }
+    aiBusy.value = true;
+    aiError.value = '';
+    aiMessage.value = '';
+    try {
+        const result = await props.controller.generateCharacterProfile(
+            aiChapterId.value,
+            name,
+            splitList(aliasesText.value),
+        );
+        if (!result.found || !result.profile) {
+            pendingInitialState.value = null;
+            aiMessage.value = result.reason || '原文中没有找到这个角色。';
+            return;
+        }
+        const profile = result.profile;
+        draft.name = profile.name;
+        draft.aliases = profile.aliases;
+        draft.role = profile.role;
+        draft.summary = profile.summary;
+        draft.identity = profile.identity;
+        draft.appearance = profile.appearance;
+        draft.outfit = profile.outfit;
+        draft.personality = profile.personality;
+        draft.speechStyle = profile.speechStyle;
+        draft.abilities = profile.abilities;
+        draft.motivation = profile.motivation;
+        draft.relations = profile.relations;
+        draft.notes = profile.notes;
+        draft.tags = profile.tags;
+        aliasesText.value = profile.aliases.join('，');
+        tagsText.value = profile.tags.join('，');
+        candidates.value = [];
+        if (Object.keys(result.stateOverrides).length > 0) {
+            pendingInitialState.value = {
+                chapterId: aiChapterId.value,
+                note: result.reason || 'AI 生成角色时的初始状态',
+                data: result.stateOverrides,
+            };
+            includeInitialState.value = true;
+        } else {
+            pendingInitialState.value = null;
+        }
+        aiMessage.value = 'AI 已生成角色档案，请检查后保存。';
+        error.value = '';
+    } catch (caught) {
+        aiError.value = readErrorMessage(caught);
+    } finally {
+        aiBusy.value = false;
+    }
+}
+
+async function selectCandidate(candidate: CharacterCandidate): Promise<void> {
+    const draft = characterDraft.value;
+    if (!draft || busy.value) {
+        return;
+    }
+    draft.name = candidate.name;
+    aliasesText.value = candidate.aliases.join('，');
+    candidates.value = [];
+    await generateProfileFor(candidate.name);
+}
+
+watch(aiChapterId, () => {
+    candidates.value = [];
+    pendingInitialState.value = null;
+    includeInitialState.value = true;
+    aiMessage.value = '';
+    aiError.value = '';
+});
+
 async function saveCharacter(): Promise<void> {
     const draft = characterDraft.value;
-    if (!draft) {
+    if (!draft || busy.value) {
         return;
     }
     const name = draft.name.trim();
@@ -224,6 +358,25 @@ async function saveCharacter(): Promise<void> {
         // 状态时间线以内存中当前角色为准，避免档案表单覆盖刚保存的状态。
         states: currentCharacter.value?.states ?? [],
     };
+    if (!currentCharacter.value && pendingInitialState.value && includeInitialState.value) {
+        const pending = pendingInitialState.value;
+        if (novel.value?.chapters.some((chapter) => chapter.id === pending.chapterId)) {
+            const now = Date.now();
+            characterForSave.states = [
+                ...characterForSave.states,
+                {
+                    id: createId('cst'),
+                    chapterId: pending.chapterId,
+                    anchor: null,
+                    source: 'ai',
+                    note: pending.note,
+                    data: pending.data,
+                    createdAt: now,
+                    updatedAt: now,
+                },
+            ];
+        }
+    }
     const ok = await props.controller.saveCharacter(characterForSave);
     if (!ok) {
         return;
@@ -231,11 +384,15 @@ async function saveCharacter(): Promise<void> {
     const saved = novel.value?.characters.find((entry) => entry.id === characterForSave.id);
     if (saved) {
         syncCharacterForm(saved);
+        pendingInitialState.value = null;
+        candidates.value = [];
+        aiMessage.value = '';
+        aiError.value = '';
     }
 }
 
 async function requestDeleteCharacter(): Promise<void> {
-    if (!currentCharacterId.value || saving.value) {
+    if (!currentCharacterId.value || busy.value) {
         return;
     }
     if (!deleteCharacterConfirm.value) {
@@ -360,7 +517,7 @@ async function saveState(): Promise<void> {
 
 async function deleteState(state: CharacterState): Promise<void> {
     const characterId = currentCharacterId.value;
-    if (!characterId || saving.value) {
+    if (!characterId || busy.value) {
         return;
     }
     if (deletingStateId.value !== state.id) {
@@ -394,7 +551,7 @@ function stateNoteLabel(state: CharacterState): string {
             <h3>角色库</h3>
             <p class="ns-modal-sub">《{{ novel?.title }}》 · 每本书独立角色库与状态时间线</p>
           </div>
-          <button class="ns-modal-close" aria-label="关闭角色库" :disabled="saving" @click="attemptClose">✕</button>
+          <button class="ns-modal-close" aria-label="关闭角色库" :disabled="busy" @click="attemptClose">✕</button>
         </header>
 
         <div class="ns-modal-body">
@@ -405,7 +562,7 @@ function stateNoteLabel(state: CharacterState): string {
 
           <div class="ns-cm-list-head">
             <span class="ns-cm-meta">{{ characters.length }} 个角色</span>
-            <button class="ns-btn ns-btn--small ns-btn--primary" :disabled="saving" @click="newCharacter">
+            <button class="ns-btn ns-btn--small ns-btn--primary" :disabled="busy" @click="newCharacter">
               ＋ 新建角色
             </button>
           </div>
@@ -436,7 +593,7 @@ function stateNoteLabel(state: CharacterState): string {
 
         <footer class="ns-modal-foot">
           <span class="ns-spacer"></span>
-          <button class="ns-btn" :disabled="saving" @click="attemptClose">关闭</button>
+          <button class="ns-btn" :disabled="busy" @click="attemptClose">关闭</button>
         </footer>
       </template>
 
@@ -449,10 +606,63 @@ function stateNoteLabel(state: CharacterState): string {
               <p class="ns-modal-sub">{{ currentCharacter ? '档案与状态时间线' : '保存后可添加状态' }}</p>
             </div>
           </div>
-          <button class="ns-modal-close" aria-label="关闭角色库" :disabled="saving" @click="attemptClose">✕</button>
+          <button class="ns-modal-close" aria-label="关闭角色库" :disabled="busy" @click="attemptClose">✕</button>
         </header>
 
         <div class="ns-modal-body">
+          <section v-if="!currentCharacter" class="ns-cm-ai">
+            <div class="ns-cm-ai-head">
+              <h4>AI 生成角色</h4>
+              <span class="ns-cm-sub">以所选章节为时间点</span>
+            </div>
+            <p class="ns-cm-hint">
+              名称/别名已填写时，AI 只检索这个角色；名称为空时，可以先从本章识别候选。
+              发送内容为所选章节及之前与角色相关的章节节选；篇幅不够时优先保留所选章节、首次出场章节和最近出现的章节，章节标题线索会列出全部章名。
+            </p>
+            <label class="ns-cm-field">
+              <span class="ns-label">起始章节（初始状态记录在该章末尾）</span>
+              <select v-model="aiChapterId" class="ns-cm-input" :disabled="busy">
+                <option v-for="(chapter, index) in novel?.chapters ?? []" :key="chapter.id" :value="chapter.id">
+                  第 {{ index + 1 }} 章《{{ chapter.title }}》
+                </option>
+              </select>
+            </label>
+            <div class="ns-cm-ai-actions">
+              <button class="ns-btn ns-btn--small" :disabled="busy" @click="identifyCandidates">从本章识别角色</button>
+              <button class="ns-btn ns-btn--small ns-btn--primary" :disabled="!canGenerateProfile" @click="generateProfileFor()">
+                根据名称生成档案
+              </button>
+            </div>
+            <p v-if="aiBusy" class="ns-cm-ai-busy">AI 正在处理，请稍候…</p>
+            <p v-if="aiError" class="ns-error">{{ aiError }}</p>
+            <p v-if="aiMessage" class="ns-cm-hint">{{ aiMessage }}</p>
+            <div v-if="candidates.length" class="ns-cm-candidates">
+              <p class="ns-cm-hint">选择要创建的角色（会自动继续生成档案）：</p>
+              <button
+                v-for="candidate in candidates"
+                :key="candidate.name"
+                class="ns-cm-candidate"
+                :disabled="busy"
+                @click="selectCandidate(candidate)"
+              >
+                <span class="ns-cm-candidate-head">
+                  <strong>{{ candidate.name }}</strong>
+                  <span v-if="candidate.aliases.length" class="ns-cm-sub">（{{ candidate.aliases.join('、') }}）</span>
+                </span>
+                <span v-if="candidate.reason" class="ns-cm-sub">{{ candidate.reason }}</span>
+              </button>
+            </div>
+            <div v-if="pendingInitialState" class="ns-cm-ai-state">
+              <p class="ns-cm-hint">
+                <strong>初始状态（{{ novel ? formatChapterOptionLabel(novel, pendingInitialState.chapterId) : '所选章节' }}）</strong><br>
+                {{ summarizeCharacterStateOverrides(pendingInitialState.data, 140) }}
+              </p>
+              <label class="ns-cm-check">
+                <input v-model="includeInitialState" type="checkbox" :disabled="busy">
+                <span>保存角色时同时创建该章节的初始状态</span>
+              </label>
+            </div>
+          </section>
           <p v-if="error" class="ns-error">{{ error }}</p>
           <p class="ns-cm-hint">
             档案是默认值；身份、外貌、衣着、性格、能力、关系等可以在状态时间线里按章节覆盖。
@@ -461,61 +671,61 @@ function stateNoteLabel(state: CharacterState): string {
           <div class="ns-cm-grid">
             <label class="ns-cm-field">
               <span class="ns-label">名称 *</span>
-              <input v-model="characterDraft.name" class="ns-cm-input" maxlength="120" placeholder="例如：林青" :disabled="saving">
+              <input v-model="characterDraft.name" class="ns-cm-input" maxlength="120" placeholder="例如：林青" :disabled="busy">
             </label>
             <label class="ns-cm-field">
               <span class="ns-label">定位</span>
-              <input v-model="characterDraft.role" class="ns-cm-input" maxlength="80" placeholder="主角 / 配角 / 反派…" :disabled="saving">
+              <input v-model="characterDraft.role" class="ns-cm-input" maxlength="80" placeholder="主角 / 配角 / 反派…" :disabled="busy">
             </label>
             <label class="ns-cm-field">
               <span class="ns-label">别名 / 称呼</span>
-              <input v-model="aliasesText" class="ns-cm-input" placeholder="青儿、阿青（逗号或顿号分隔）" :disabled="saving">
+              <input v-model="aliasesText" class="ns-cm-input" placeholder="青儿、阿青（逗号或顿号分隔）" :disabled="busy">
             </label>
             <label class="ns-cm-field">
               <span class="ns-label">标签</span>
-              <input v-model="tagsText" class="ns-cm-input" placeholder="用逗号分隔" :disabled="saving">
+              <input v-model="tagsText" class="ns-cm-input" placeholder="用逗号分隔" :disabled="busy">
             </label>
           </div>
 
           <label class="ns-cm-field">
             <span class="ns-label">摘要 / 一句话定位</span>
-            <textarea v-model="characterDraft.summary" class="ns-cm-textarea" rows="2" :disabled="saving"></textarea>
+            <textarea v-model="characterDraft.summary" class="ns-cm-textarea" rows="2" :disabled="busy"></textarea>
           </label>
           <label class="ns-cm-field">
             <span class="ns-label">身份 / 出身 / 所属</span>
-            <textarea v-model="characterDraft.identity" class="ns-cm-textarea" rows="2" :disabled="saving"></textarea>
+            <textarea v-model="characterDraft.identity" class="ns-cm-textarea" rows="2" :disabled="busy"></textarea>
           </label>
           <label class="ns-cm-field">
             <span class="ns-label">默认外貌 / 体征</span>
-            <textarea v-model="characterDraft.appearance" class="ns-cm-textarea" rows="2" :disabled="saving"></textarea>
+            <textarea v-model="characterDraft.appearance" class="ns-cm-textarea" rows="2" :disabled="busy"></textarea>
           </label>
           <label class="ns-cm-field">
             <span class="ns-label">默认衣着</span>
-            <textarea v-model="characterDraft.outfit" class="ns-cm-textarea" rows="2" :disabled="saving"></textarea>
+            <textarea v-model="characterDraft.outfit" class="ns-cm-textarea" rows="2" :disabled="busy"></textarea>
           </label>
           <label class="ns-cm-field">
             <span class="ns-label">性格 / 行为准则</span>
-            <textarea v-model="characterDraft.personality" class="ns-cm-textarea" rows="2" :disabled="saving"></textarea>
+            <textarea v-model="characterDraft.personality" class="ns-cm-textarea" rows="2" :disabled="busy"></textarea>
           </label>
           <label class="ns-cm-field">
             <span class="ns-label">说话方式 / 口头禅</span>
-            <textarea v-model="characterDraft.speechStyle" class="ns-cm-textarea" rows="2" :disabled="saving"></textarea>
+            <textarea v-model="characterDraft.speechStyle" class="ns-cm-textarea" rows="2" :disabled="busy"></textarea>
           </label>
           <label class="ns-cm-field">
             <span class="ns-label">能力 / 技能 / 弱点</span>
-            <textarea v-model="characterDraft.abilities" class="ns-cm-textarea" rows="2" :disabled="saving"></textarea>
+            <textarea v-model="characterDraft.abilities" class="ns-cm-textarea" rows="2" :disabled="busy"></textarea>
           </label>
           <label class="ns-cm-field">
             <span class="ns-label">目标 / 动机 / 恐惧</span>
-            <textarea v-model="characterDraft.motivation" class="ns-cm-textarea" rows="2" :disabled="saving"></textarea>
+            <textarea v-model="characterDraft.motivation" class="ns-cm-textarea" rows="2" :disabled="busy"></textarea>
           </label>
           <label class="ns-cm-field">
             <span class="ns-label">关系</span>
-            <textarea v-model="characterDraft.relations" class="ns-cm-textarea" rows="2" :disabled="saving"></textarea>
+            <textarea v-model="characterDraft.relations" class="ns-cm-textarea" rows="2" :disabled="busy"></textarea>
           </label>
           <label class="ns-cm-field">
             <span class="ns-label">备注</span>
-            <textarea v-model="characterDraft.notes" class="ns-cm-textarea" rows="2" :disabled="saving"></textarea>
+            <textarea v-model="characterDraft.notes" class="ns-cm-textarea" rows="2" :disabled="busy"></textarea>
           </label>
 
           <section class="ns-cm-timeline">
@@ -528,7 +738,7 @@ function stateNoteLabel(state: CharacterState): string {
               </div>
               <button
                 class="ns-btn ns-btn--small"
-                :disabled="saving || characterDirty || !currentCharacter"
+                :disabled="busy || characterDirty || !currentCharacter"
                 @click="addState"
               >
                 ＋ 添加状态
@@ -550,14 +760,14 @@ function stateNoteLabel(state: CharacterState): string {
                 <div class="ns-cm-state-actions">
                   <button
                     class="ns-btn ns-btn--small"
-                    :disabled="saving || characterDirty"
+                    :disabled="busy || characterDirty"
                     @click="editState(state)"
                   >
                     编辑
                   </button>
                   <button
                     class="ns-btn ns-btn--small ns-btn--danger"
-                    :disabled="saving || characterDirty"
+                    :disabled="busy || characterDirty"
                     @click="deleteState(state)"
                   >
                     {{ deletingStateId === state.id ? '再点确认' : '删除' }}
@@ -572,14 +782,14 @@ function stateNoteLabel(state: CharacterState): string {
           <button
             v-if="currentCharacter"
             class="ns-btn ns-btn--danger"
-            :disabled="saving"
+            :disabled="busy"
             @click="requestDeleteCharacter"
           >
             {{ deleteCharacterConfirm ? '再点确认删除' : '删除角色' }}
           </button>
           <span class="ns-spacer"></span>
-          <button class="ns-btn" :disabled="saving" @click="requestBack">返回列表</button>
-          <button class="ns-btn ns-btn--primary" :disabled="saving" @click="saveCharacter">保存角色</button>
+          <button class="ns-btn" :disabled="busy" @click="requestBack">返回列表</button>
+          <button class="ns-btn ns-btn--primary" :disabled="busy" @click="saveCharacter">保存角色</button>
         </footer>
       </template>
 
@@ -592,14 +802,14 @@ function stateNoteLabel(state: CharacterState): string {
               <p class="ns-modal-sub">{{ currentCharacter?.name }} · {{ stateDraft.source === 'ai' ? 'AI 建立' : '手动建立' }}</p>
             </div>
           </div>
-          <button class="ns-modal-close" aria-label="关闭角色库" :disabled="saving" @click="attemptClose">✕</button>
+          <button class="ns-modal-close" aria-label="关闭角色库" :disabled="busy" @click="attemptClose">✕</button>
         </header>
 
         <div class="ns-modal-body">
           <p v-if="error" class="ns-error">{{ error }}</p>
           <label class="ns-cm-field">
             <span class="ns-label">所属章节</span>
-            <select v-model="stateDraft.chapterId" class="ns-cm-input" :disabled="saving">
+            <select v-model="stateDraft.chapterId" class="ns-cm-input" :disabled="busy">
               <option v-for="(chapter, index) in novel?.chapters ?? []" :key="chapter.id" :value="chapter.id">
                 第 {{ index + 1 }} 章《{{ chapter.title }}》
               </option>
@@ -612,7 +822,7 @@ function stateNoteLabel(state: CharacterState): string {
               class="ns-cm-textarea"
               rows="2"
               placeholder="为什么在这里记录这条状态"
-              :disabled="saving"
+              :disabled="busy"
             ></textarea>
           </label>
           <p class="ns-cm-hint">
@@ -627,7 +837,7 @@ function stateNoteLabel(state: CharacterState): string {
                 class="ns-cm-textarea"
                 rows="2"
                 :placeholder="STATE_FIELD_PLACEHOLDERS[key]"
-                :disabled="saving"
+                :disabled="busy"
               ></textarea>
             </label>
           </div>
@@ -635,8 +845,8 @@ function stateNoteLabel(state: CharacterState): string {
 
         <footer class="ns-modal-foot">
           <span class="ns-spacer"></span>
-          <button class="ns-btn" :disabled="saving" @click="requestBack">取消</button>
-          <button class="ns-btn ns-btn--primary" :disabled="saving" @click="saveState">保存状态</button>
+          <button class="ns-btn" :disabled="busy" @click="requestBack">取消</button>
+          <button class="ns-btn ns-btn--primary" :disabled="busy" @click="saveState">保存状态</button>
         </footer>
       </template>
 
@@ -926,5 +1136,98 @@ function stateNoteLabel(state: CharacterState): string {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+}
+
+.ns-cm-ai {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
+    border-radius: 12px;
+    border: 1px solid var(--ttce-border);
+    background: var(--ttce-chip-bg);
+}
+
+.ns-cm-ai-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.ns-cm-ai-head h4 {
+    margin: 0;
+    font-size: 14px;
+}
+
+.ns-cm-ai-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.ns-cm-ai-busy {
+    margin: 0;
+    font-size: 12px;
+    color: var(--ttce-text-muted);
+}
+
+.ns-cm-candidates {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.ns-cm-candidate {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    border: 1px solid var(--ttce-control-border);
+    background: var(--ttce-control-bg);
+    color: var(--ttce-text);
+    cursor: pointer;
+    font: inherit;
+    text-align: left;
+}
+
+.ns-cm-candidate:disabled {
+    opacity: 0.6;
+}
+
+.ns-cm-candidate-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px;
+    font-size: 13px;
+}
+
+.ns-cm-sub {
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--ttce-text-muted);
+}
+
+.ns-cm-ai-state {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding-top: 2px;
+}
+
+.ns-cm-check {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--ttce-text);
+}
+
+.ns-cm-check input {
+    margin-top: 2px;
+    flex-shrink: 0;
 }
 </style>
