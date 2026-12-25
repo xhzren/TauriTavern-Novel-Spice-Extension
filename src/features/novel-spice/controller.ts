@@ -209,13 +209,6 @@ function errorMessage(error: unknown): string {
     return '发生了未知错误。';
 }
 
-function trimForPreview(text: string, maxLength: number, fromEnd = false): string {
-    if (text.length <= maxLength) {
-        return text;
-    }
-    return fromEnd ? text.slice(text.length - maxLength) : text.slice(0, maxLength);
-}
-
 export function createNovelSpiceController(context: CreatorRuntimeContext): NovelSpiceFeatureController {
     const state = reactive<NovelSpiceState>({
         ready: false,
@@ -412,18 +405,29 @@ export function createNovelSpiceController(context: CreatorRuntimeContext): Nove
         excludeInsertionId?: string,
     ): DialogContextPreview => {
         const extracted = extractInsertionContext(chapter, anchor, order, {
-            beforeChars: Math.min(state.settings.contextBefore, 600),
-            afterChars: Math.min(state.settings.contextAfter, 400),
+            beforeChars: state.settings.contextBefore,
+            afterChars: state.settings.contextAfter,
             excludeInsertionId,
         });
 
         return {
-            before: trimForPreview(extracted.before, 360, true),
-            after: trimForPreview(extracted.after, 260),
+            before: extracted.before,
+            after: extracted.after,
             percent: extracted.percent,
             paragraphIndex: extracted.paragraphIndex,
             paragraphCount: extracted.paragraphCount,
         };
+    };
+
+    const refreshDialogContextInternal = (): void => {
+        const dialog = state.dialog;
+        const chapter = getDialogChapter();
+        if (!dialog || !chapter) {
+            return;
+        }
+        const insertion = getDialogInsertion();
+        const order = insertion ? insertion.order : nextInsertionOrder(chapter);
+        dialog.context = buildContextPreview(chapter, dialog.target.anchor, order, dialog.target.insertionId);
     };
 
     const persistActiveNovel = async (): Promise<NovelSummary> => {
@@ -1808,6 +1812,8 @@ export function createNovelSpiceController(context: CreatorRuntimeContext): Nove
                 const normalized = normalizeSettings(draft);
                 await ensureStore().saveSettings(normalized);
                 state.settings = normalized;
+                // 加料弹窗可能仍然开着：用新的前文/后文取字立即刷新预览，避免显示旧长度。
+                refreshDialogContextInternal();
                 state.settingsDraft = null;
                 pushToast('设置已保存', 'success');
             });

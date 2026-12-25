@@ -35,6 +35,9 @@ const busy = computed(() => Boolean(props.controller.state.busyLabel));
             <span class="ns-hint">0 表示使用酒馆当前模型设置</span>
           </label>
         </div>
+        <p class="ns-hint">
+          前文/后文取字用于「加料」，修改保存后立即生效；加料弹窗会按这里的字数显示实际发送的上下文。
+        </p>
 
         <label class="ns-field">
           <span class="ns-label">系统提示词</span>

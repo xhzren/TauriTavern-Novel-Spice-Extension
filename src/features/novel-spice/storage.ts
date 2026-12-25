@@ -87,10 +87,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
-    if (typeof value !== 'number' || !Number.isFinite(value)) {
+    const numeric = typeof value === 'number'
+        ? value
+        : (typeof value === 'string' && value.trim() !== '' ? Number(value) : Number.NaN);
+    if (!Number.isFinite(numeric)) {
         return fallback;
     }
-    return Math.max(min, Math.min(max, Math.round(value)));
+    return Math.max(min, Math.min(max, Math.round(numeric)));
 }
 
 export function normalizeSettings(raw: unknown): NovelSpiceSettings {

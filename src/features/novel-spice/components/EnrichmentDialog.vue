@@ -116,7 +116,9 @@ async function removeInsertion() {
             <p>{{ dialog.target.selectedText }}</p>
           </div>
           <details class="ns-context-details">
-            <summary>查看插入点上下文</summary>
+            <summary>
+              查看实际发送给 AI 的插入点上下文（前文 {{ dialog.context.before.length }} 字 / 后文 {{ dialog.context.after.length }} 字）
+            </summary>
             <div class="ns-context-grid">
               <div>
                 <span class="ns-label">前文</span>
