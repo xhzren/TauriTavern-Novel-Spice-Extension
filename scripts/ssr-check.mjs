@@ -57,7 +57,7 @@ const chapter = {
     title: '第一章 开端',
     text: '他推开门。\n门后一片漆黑。\n\n桌上放着一封信。',
     insertions: [
-        { id: 'ins-1', anchor: 5, order: 0, content: '门轴发出轻微的响声。', createdAt: Date.now(), updatedAt: Date.now() },
+        { id: 'ins-1', anchor: 5, order: 0, content: '门轴发出轻微的响声。', summary: '隐藏摘要-不应出现在界面-SUMMARY-ONLY', createdAt: Date.now(), updatedAt: Date.now() },
     ],
 };
 const characterStates = {
@@ -111,8 +111,11 @@ const baseDialog = {
     instruction: '加入一段心理描写',
     feedback: '',
     draft: '门轴发出轻微的响声。她屏住呼吸。',
+    draftSummary: 'AI 摘要-不应出现在界面',
     originalDraft: '门轴发出轻微的响声。',
+    originalSummary: '隐藏摘要-不应出现在界面-SUMMARY-ONLY',
     draftHistory: ['门轴发出轻微的响声。'],
+    draftSummaryHistory: ['旧摘要'],
     rounds: 1,
     isGenerating: false,
     manual: false,
@@ -258,8 +261,12 @@ for (const [name, controller] of Object.entries(states)) {
             if (!html.includes('data-orig-start="0"')) throw new Error('missing data-orig-start');
             if (!html.includes('＋加料')) throw new Error('missing inline plus button');
             if (!html.includes('门轴发出轻微的响声。')) throw new Error('missing insertion content');
+            if (html.includes('隐藏摘要-不应出现在界面')) throw new Error('hidden summary leaked into reader UI');
         }
         if (name === 'dialogDraft' && !html.includes('保存修改')) throw new Error('missing save label');
+        if (name === 'dialogDraft' && (html.includes('隐藏摘要-不应出现在界面') || html.includes('旧摘要'))) {
+            throw new Error('hidden summary leaked into dialog UI');
+        }
         if (name === 'confirmDelete' && !html.includes('删除小说')) throw new Error('missing delete confirm');
         if (name === 'readerMemory') {
             if (!html.includes('上次加料')) throw new Error('missing remembered enrichment bar');

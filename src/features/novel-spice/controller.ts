@@ -8,6 +8,7 @@ import {
     createNovelMemory,
     createNovelFromText,
     extractInsertionContext,
+    getInsertionSummaryForContext,
     MAX_DIALOG_HISTORY,
     nextInsertionOrder,
     type Insertion,
@@ -40,7 +41,7 @@ import {
     type CharacterCandidate,
     type CharacterGenerationResult,
 } from './characterAi';
-import { buildEnrichmentPrompt, cleanAiOutput } from './prompt';
+import { buildEnrichmentPrompt, parseEnrichmentResponse } from './prompt';
 import { applyCurrentPreset } from './preset';
 import {
     createNovelStore,
@@ -92,8 +93,12 @@ export interface EnrichmentDialogState {
     instruction: string;
     feedback: string;
     draft: string;
+    /** AI 生成的隐藏摘要，仅用于后续上下文，不在界面展示。 */
+    draftSummary: string;
     originalDraft: string;
+    originalSummary: string;
     draftHistory: string[];
+    draftSummaryHistory: string[];
     rounds: number;
     isGenerating: boolean;
     /** 用户选择不经过 AI，直接手动填写。 */
@@ -360,7 +365,9 @@ export function createNovelSpiceController(context: CreatorRuntimeContext): Nove
             instruction: dialog.instruction,
             feedback: dialog.feedback,
             draft: dialog.draft,
+            draftSummary: dialog.draftSummary,
             draftHistory: dialog.draftHistory.slice(-MAX_DIALOG_HISTORY),
+            draftSummaryHistory: dialog.draftSummaryHistory.slice(-MAX_DIALOG_HISTORY),
             rounds: dialog.rounds,
             manual: dialog.manual,
         };
@@ -401,10 +408,9 @@ export function createNovelSpiceController(context: CreatorRuntimeContext): Nove
     const buildContextPreview = (
         chapter: NovelChapter,
         anchor: number,
-        order: number,
         excludeInsertionId?: string,
     ): DialogContextPreview => {
-        const extracted = extractInsertionContext(chapter, anchor, order, {
+        const extracted = extractInsertionContext(chapter, anchor, {
             beforeChars: state.settings.contextBefore,
             afterChars: state.settings.contextAfter,
             excludeInsertionId,
@@ -426,8 +432,11 @@ export function createNovelSpiceController(context: CreatorRuntimeContext): Nove
             return;
         }
         const insertion = getDialogInsertion();
-        const order = insertion ? insertion.order : nextInsertionOrder(chapter);
-        dialog.context = buildContextPreview(chapter, dialog.target.anchor, order, dialog.target.insertionId);
+        dialog.context = buildContextPreview(
+            chapter,
+            dialog.target.anchor,
+            insertion ? dialog.target.insertionId : undefined,
+        );
     };
 
     const persistActiveNovel = async (): Promise<NovelSummary> => {
@@ -546,11 +555,7 @@ export function createNovelSpiceController(context: CreatorRuntimeContext): Nove
     };
 
     const getDialogRelevanceText = (dialog: EnrichmentDialogState, chapter: NovelChapter): string => {
-        const insertion = dialog.target.insertionId
-            ? chapter.insertions.find((entry) => entry.id === dialog.target.insertionId)
-            : null;
-        const order = insertion ? insertion.order : nextInsertionOrder(chapter);
-        const extracted = extractInsertionContext(chapter, dialog.target.anchor, order, {
+        const extracted = extractInsertionContext(chapter, dialog.target.anchor, {
             beforeChars: state.settings.contextBefore,
             afterChars: state.settings.contextAfter,
             excludeInsertionId: dialog.target.insertionId,
@@ -559,6 +564,7 @@ export function createNovelSpiceController(context: CreatorRuntimeContext): Nove
             extracted.before,
             dialog.target.selectedText ?? '',
             extracted.after,
+            ...extracted.nearbyInsertions.map((entry) => getInsertionSummaryForContext(entry.insertion)),
             dialog.instruction,
         ].filter((part) => part.trim()).join('\n');
     };
@@ -646,7 +652,6 @@ export function createNovelSpiceController(context: CreatorRuntimeContext): Nove
 
         const safeAnchor = clampAnchor(anchor, chapter.text.length);
         const restored = getMatchedDialogMemory(chapterId, safeAnchor, null);
-        const order = nextInsertionOrder(chapter);
         state.dialog = {
             target: {
                 chapterId,
@@ -656,13 +661,16 @@ export function createNovelSpiceController(context: CreatorRuntimeContext): Nove
             instruction: restored?.instruction ?? '',
             feedback: restored?.feedback ?? '',
             draft: restored?.draft ?? '',
+            draftSummary: restored?.draftSummary ?? '',
             originalDraft: '',
+            originalSummary: '',
             draftHistory: restored ? restored.draftHistory.slice() : [],
+            draftSummaryHistory: restored ? restored.draftSummaryHistory.slice() : [],
             rounds: restored?.rounds ?? 0,
             isGenerating: false,
             manual: restored?.manual ?? false,
             error: null,
-            context: buildContextPreview(chapter, safeAnchor, order),
+            context: buildContextPreview(chapter, safeAnchor, undefined),
             characterPlan: [],
             characterSetupOpen: false,
             characterBusyId: null,
@@ -694,13 +702,16 @@ export function createNovelSpiceController(context: CreatorRuntimeContext): Nove
             instruction: restored?.instruction ?? '',
             feedback: restored?.feedback ?? '',
             draft: restored ? restored.draft : insertion.content,
+            draftSummary: restored ? restored.draftSummary : (insertion.summary ?? ''),
             originalDraft: insertion.content,
+            originalSummary: insertion.summary ?? '',
             draftHistory: restored ? restored.draftHistory.slice() : [],
+            draftSummaryHistory: restored ? restored.draftSummaryHistory.slice() : [],
             rounds: restored?.rounds ?? 0,
             isGenerating: false,
             manual: restored?.manual ?? false,
             error: null,
-            context: buildContextPreview(chapter, insertion.anchor, insertion.order, insertion.id),
+            context: buildContextPreview(chapter, insertion.anchor, insertion.id),
             characterPlan: [],
             characterSetupOpen: false,
             characterBusyId: null,
@@ -1638,13 +1649,10 @@ export function createNovelSpiceController(context: CreatorRuntimeContext): Nove
             dialog.error = null;
 
             try {
-                const insertion = getDialogInsertion();
-                const order = insertion ? insertion.order : nextInsertionOrder(chapter);
                 const basePrompt = buildEnrichmentPrompt({
                     novel,
                     chapter,
                     anchor: dialog.target.anchor,
-                    order,
                     instruction: dialog.instruction,
                     draft: kind === 'optimize' ? dialog.draft : undefined,
                     feedback: kind === 'optimize' ? dialog.feedback : undefined,
@@ -1667,15 +1675,17 @@ export function createNovelSpiceController(context: CreatorRuntimeContext): Nove
                     responseLength: state.settings.responseLength,
                 });
 
-                const cleaned = cleanAiOutput(raw);
-                if (!cleaned) {
+                const parsed = parseEnrichmentResponse(raw);
+                if (!parsed.content.trim()) {
                     throw new Error('AI 返回内容为空，请重试。');
                 }
 
                 if (dialog.draft.trim()) {
                     dialog.draftHistory.push(dialog.draft);
+                    dialog.draftSummaryHistory.push(dialog.draftSummary);
                 }
-                dialog.draft = cleaned;
+                dialog.draft = parsed.content;
+                dialog.draftSummary = parsed.summary;
                 dialog.feedback = '';
                 dialog.rounds += 1;
             } catch (error) {
@@ -1696,6 +1706,10 @@ export function createNovelSpiceController(context: CreatorRuntimeContext): Nove
             if (previous !== undefined) {
                 dialog.draft = previous;
             }
+            const previousSummary = dialog.draftSummaryHistory.length > 0
+                ? dialog.draftSummaryHistory.pop()
+                : dialog.originalSummary;
+            dialog.draftSummary = previousSummary ?? '';
         },
 
         async commitDraft() {
@@ -1722,6 +1736,8 @@ export function createNovelSpiceController(context: CreatorRuntimeContext): Nove
             const editingInsertion = getDialogInsertion();
             const previousContent = editingInsertion?.content;
             const previousUpdatedAt = editingInsertion?.updatedAt;
+            const previousSummary = editingInsertion?.summary;
+            const draftSummary = dialog.draftSummary.trim();
             let createdId: string | null = null;
             try {
                 const now = Date.now();
@@ -1730,6 +1746,7 @@ export function createNovelSpiceController(context: CreatorRuntimeContext): Nove
                         throw new Error('找不到要修改的加料，可能已被删除。');
                     }
                     editingInsertion.content = content;
+                    editingInsertion.summary = draftSummary;
                     editingInsertion.updatedAt = now;
                 } else {
                     createdId = createId('ins');
@@ -1738,6 +1755,7 @@ export function createNovelSpiceController(context: CreatorRuntimeContext): Nove
                         anchor: clampAnchor(dialog.target.anchor, chapter.text.length),
                         order: nextInsertionOrder(chapter),
                         content,
+                        summary: draftSummary,
                         createdAt: now,
                         updatedAt: now,
                     });
@@ -1751,6 +1769,11 @@ export function createNovelSpiceController(context: CreatorRuntimeContext): Nove
                 if (editingInsertion && previousContent !== undefined && previousUpdatedAt !== undefined) {
                     editingInsertion.content = previousContent;
                     editingInsertion.updatedAt = previousUpdatedAt;
+                    if (previousSummary !== undefined) {
+                        editingInsertion.summary = previousSummary;
+                    } else {
+                        delete editingInsertion.summary;
+                    }
                 } else if (createdId) {
                     chapter.insertions = chapter.insertions.filter((entry) => entry.id !== createdId);
                 }

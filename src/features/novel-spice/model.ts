@@ -17,6 +17,8 @@ export interface Insertion {
     /** 同一锚点上的排序号，越大越靠后。 */
     order: number;
     content: string;
+    /** AI 生成的加料摘要（150-300 字），仅用于后续加料上下文，不在界面展示。 */
+    summary?: string;
     createdAt: number;
     updatedAt: number;
 }
@@ -58,7 +60,11 @@ export interface NovelDialogMemory {
     instruction: string;
     feedback: string;
     draft: string;
+    /** 与 draft 对应的隐藏摘要。 */
+    draftSummary: string;
     draftHistory: string[];
+    /** 与 draftHistory 对齐的摘要历史。 */
+    draftSummaryHistory: string[];
     rounds: number;
     manual: boolean;
 }
@@ -196,12 +202,20 @@ export function computeMergedOffset(
 }
 
 export interface InsertionContext {
+    /** 插入点前的原文（不含任何加料）。 */
     before: string;
+    /** 插入点后的原文（不含任何加料）。 */
     after: string;
-    mergedOffset: number;
+    anchorOffset: number;
     percent: number;
     paragraphIndex: number;
     paragraphCount: number;
+    /** 原文上下文窗口内的已有加料（不含正在编辑的这条）。 */
+    nearbyInsertions: Array<{
+        insertion: Insertion;
+        relation: 'before' | 'after' | 'anchor';
+        distance: number;
+    }>;
 }
 
 export interface InsertionContextOptions {
@@ -210,29 +224,62 @@ export interface InsertionContextOptions {
     excludeInsertionId?: string;
 }
 
+/** 上下文里代表一条已有加料的摘要；没有摘要的旧数据用原文节选兜底。 */
+export function getInsertionSummaryForContext(insertion: Insertion, maxChars = 300): string {
+    const summary = insertion.summary?.trim() ?? '';
+    if (summary) {
+        return summary;
+    }
+    const content = insertion.content.trim();
+    if (content.length <= maxChars) {
+        return content;
+    }
+    return `${content.slice(0, Math.max(0, maxChars - 1))}…`;
+}
+
 export function extractInsertionContext(
     chapter: NovelChapter,
     anchor: number,
-    order: number,
     options: InsertionContextOptions,
 ): InsertionContext {
-    const merged = getMergedChapterText(chapter, { excludeInsertionId: options.excludeInsertionId });
-    const mergedOffset = computeMergedOffset(chapter, anchor, order, options.excludeInsertionId);
+    const text = chapter.text;
+    const anchorOffset = clampAnchor(anchor, text.length);
     const beforeChars = Math.max(0, Math.floor(options.beforeChars));
     const afterChars = Math.max(0, Math.floor(options.afterChars));
+    const windowStart = Math.max(0, anchorOffset - beforeChars);
+    const windowEnd = Math.min(text.length, anchorOffset + afterChars);
+    const before = text.slice(windowStart, anchorOffset);
+    const after = text.slice(anchorOffset, windowEnd);
+    const paragraphIndex = text.slice(0, anchorOffset).split('\n').length;
+    const paragraphCount = text.split('\n').length;
 
-    const before = merged.slice(Math.max(0, mergedOffset - beforeChars), mergedOffset);
-    const after = merged.slice(mergedOffset, mergedOffset + afterChars);
-    const lineBreaks = merged.slice(0, mergedOffset).split('\n').length;
-    const totalLines = merged.split('\n').length;
+    const nearbyInsertions: InsertionContext['nearbyInsertions'] = [];
+    for (const insertion of sortInsertions(chapter.insertions)) {
+        if (insertion.id === options.excludeInsertionId) {
+            continue;
+        }
+        const insertionAnchor = clampAnchor(insertion.anchor, text.length);
+        if (insertionAnchor < windowStart || insertionAnchor > windowEnd) {
+            continue;
+        }
+        const relation = insertionAnchor < anchorOffset
+            ? 'before'
+            : (insertionAnchor > anchorOffset ? 'after' : 'anchor');
+        nearbyInsertions.push({
+            insertion,
+            relation,
+            distance: Math.abs(insertionAnchor - anchorOffset),
+        });
+    }
 
     return {
         before,
         after,
-        mergedOffset,
-        percent: merged.length > 0 ? Math.round((mergedOffset / merged.length) * 100) : 0,
-        paragraphIndex: lineBreaks,
-        paragraphCount: totalLines,
+        anchorOffset,
+        percent: text.length > 0 ? Math.round((anchorOffset / text.length) * 100) : 0,
+        paragraphIndex,
+        paragraphCount,
+        nearbyInsertions,
     };
 }
 
@@ -399,6 +446,9 @@ export function normalizeNovel(raw: unknown): NovelBook | null {
             }
 
             const createdAt = safeTimestamp(insertionRecord.createdAt);
+            const summary = typeof insertionRecord.summary === 'string'
+                ? normalizeText(insertionRecord.summary).trim()
+                : '';
             insertions.push({
                 id: safeId(insertionRecord.id, 'ins'),
                 anchor: clampAnchor(insertionRecord.anchor, text.length),
@@ -406,6 +456,7 @@ export function normalizeNovel(raw: unknown): NovelBook | null {
                     ? Math.floor(insertionRecord.order)
                     : insertions.length,
                 content,
+                summary,
                 createdAt,
                 updatedAt: typeof insertionRecord.updatedAt === 'number'
                     ? safeTimestamp(insertionRecord.updatedAt)
@@ -511,6 +562,13 @@ export function normalizeNovelMemory(raw: unknown, bookId?: string): NovelMemory
                 .map((entry) => normalizeText(entry))
                 .filter((entry) => entry.trim().length > 0)
                 .slice(-MAX_DIALOG_HISTORY);
+            const rawSummaryHistory = Array.isArray(rawDialog.draftSummaryHistory)
+                ? rawDialog.draftSummaryHistory
+                : [];
+            const draftSummaryHistory = rawSummaryHistory
+                .filter((entry): entry is string => typeof entry === 'string')
+                .map((entry) => normalizeText(entry))
+                .slice(-MAX_DIALOG_HISTORY);
             const rawRounds = rawDialog.rounds;
             const rounds = typeof rawRounds === 'number' && Number.isFinite(rawRounds)
                 ? Math.max(0, Math.floor(rawRounds))
@@ -526,7 +584,9 @@ export function normalizeNovelMemory(raw: unknown, bookId?: string): NovelMemory
                 instruction: readMemoryText(rawDialog.instruction),
                 feedback: readMemoryText(rawDialog.feedback),
                 draft: readMemoryText(rawDialog.draft),
+                draftSummary: readMemoryText(rawDialog.draftSummary),
                 draftHistory,
+                draftSummaryHistory,
                 rounds,
                 manual: Boolean(rawDialog.manual),
             };

@@ -13,7 +13,11 @@ import {
     parseNovelText,
     type NovelChapter,
 } from '../src/features/novel-spice/model.ts';
-import { buildEnrichmentPrompt, cleanAiOutput } from '../src/features/novel-spice/prompt.ts';
+import {
+    buildEnrichmentPrompt,
+    cleanAiOutput,
+    parseEnrichmentResponse,
+} from '../src/features/novel-spice/prompt.ts';
 import {
     applyCurrentPreset,
     PRESET_TASK_OVERRIDE_NOTE,
@@ -70,10 +74,17 @@ assert.equal(merged, '【头】他走进房间。【A】【B】\n桌上有一封
 assert.equal(computeMergedOffset(chapter, 6, 2), 6 + 3 + 3 + 3);
 assert.equal(computeMergedOffset(chapter, 6, 2, 'ins-a'), 6 + 3 + 3);
 
-const ctx = extractInsertionContext(chapter, 6, 2, { beforeChars: 4, afterChars: 4 });
-assert.equal(ctx.mergedOffset, 15);
-assert.equal(ctx.before, '】【B】');
+const ctx = extractInsertionContext(chapter, 6, { beforeChars: 4, afterChars: 4 });
+assert.equal(ctx.anchorOffset, 6);
+assert.equal(ctx.before, '进房间。');
 assert.equal(ctx.after, '\n桌上有');
+assert.equal(ctx.paragraphIndex, 1);
+assert.equal(ctx.paragraphCount, 2);
+assert.equal(ctx.nearbyInsertions.length, 2);
+assert.deepEqual(
+    ctx.nearbyInsertions.map((entry) => [entry.insertion.id, entry.relation, entry.distance]),
+    [['ins-b', 'anchor', 0], ['ins-a', 'anchor', 0]],
+);
 
 // 5. 展示块与锚点
 const blocks = buildDisplayBlocks(chapter);
@@ -112,6 +123,7 @@ novel.chapters[0].insertions.push({
     anchor: 5,
     order: 0,
     content: '门后一片漆黑。',
+    summary: '主角推门后发现屋内一片漆黑，气氛骤紧。',
     createdAt: 1,
     updatedAt: 1,
 });
@@ -127,7 +139,6 @@ const prompt = buildEnrichmentPrompt({
     novel,
     chapter: novel.chapters[0],
     anchor: 5,
-    order: 1,
     instruction: '加一段心理描写',
     draft: '旧草稿',
     feedback: '更克制',
@@ -141,8 +152,30 @@ assert.ok(prompt.prompt.includes('【当前草稿（在此基础上修改）】\
 assert.ok(prompt.prompt.includes('【本轮优化方向】\n更克制'));
 assert.ok(prompt.prompt.includes('【作者关注的原文片段】\n门'));
 assert.ok(prompt.prompt.includes('【插入位置】'));
+assert.ok(prompt.prompt.includes('【上下文中的已有加料摘要（独立参考，不属于原文）】'));
+assert.ok(prompt.prompt.includes('【加料开始】\n位置：与插入点同位置\n摘要：主角推门后发现屋内一片漆黑，气氛骤紧。\n【加料结束】'));
+assert.ok(!prompt.prompt.includes('【插入点前文】\n门后一片漆黑。'));
+assert.ok(prompt.prompt.includes('{"content":"要插入的最终文字","summary":"150-300字的加料内容摘要"}'));
 assert.equal(cleanAiOutput('<think>想想</think>\n```text\n加料内容：正文\n```'), '正文');
 assert.equal(cleanAiOutput('正常输出'), '正常输出');
+
+// 8.1 解析 AI 的加料 + 摘要 JSON 输出
+const parsedEnrichment = parseEnrichmentResponse(
+    '<think>思考中</think>\n```json\n{"content":"第一行\\n第二行","summary":"这段加料描写了主角开门后的紧张气氛。"}\n```',
+);
+assert.equal(parsedEnrichment.content, '第一行\n第二行');
+assert.equal(parsedEnrichment.summary, '这段加料描写了主角开门后的紧张气氛。');
+assert.deepEqual(parseEnrichmentResponse('只有正文'), { content: '只有正文', summary: '' });
+assert.deepEqual(parseEnrichmentResponse('{"summary":"缺正文"}'), {
+    content: '{"summary":"缺正文"}',
+    summary: '',
+});
+const clampedSummary = parseEnrichmentResponse(JSON.stringify({
+    content: '正文',
+    summary: '摘'.repeat(400),
+})).summary;
+assert.equal(clampedSummary.length, 300);
+assert.ok(clampedSummary.endsWith('…'));
 
 // 9. 当前预设快照
 const presetSnapshot = readCurrentPresetSnapshot({
@@ -254,7 +287,9 @@ const normalizedMemory = normalizeNovelMemory({
         instruction: '加一段',
         feedback: '',
         draft: '草稿',
+        draftSummary: '隐藏摘要',
         draftHistory: ['a', 1, '', 'b'],
+        draftSummaryHistory: ['s1', 3, '', 's2'],
         rounds: -2,
         manual: 1,
     },
@@ -269,6 +304,8 @@ assert.ok(normalizedMemory.dialog);
 assert.equal(normalizedMemory.dialog.anchor, 0);
 assert.equal(normalizedMemory.dialog.insertionId, null);
 assert.deepEqual(normalizedMemory.dialog.draftHistory, ['a', 'b']);
+assert.equal(normalizedMemory.dialog.draftSummary, '隐藏摘要');
+assert.deepEqual(normalizedMemory.dialog.draftSummaryHistory, ['s1', '', 's2']);
 assert.equal(normalizedMemory.dialog.rounds, 0);
 assert.equal(normalizedMemory.dialog.manual, true);
 assert.equal(normalizedMemory.dialog.selectedText, '  门  ');
@@ -289,6 +326,8 @@ console.log('selftest ok:', {
     parsedChapters: parsed.chapters.length,
     unheadedChunks: noTitle.chapters.length,
     longChapter: longParsed.chapters.length,
-    mergedOffset: ctx.mergedOffset,
+    contextAnchor: ctx.anchorOffset,
+    nearbyInsertions: ctx.nearbyInsertions.length,
     blocks: blocks.length,
+    summaryChars: parsedEnrichment.summary.length,
 });

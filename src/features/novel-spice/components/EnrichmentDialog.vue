@@ -14,7 +14,10 @@ const chapterTitle = computed(() => {
 });
 const isEditing = computed(() => Boolean(dialog.value.target.insertionId));
 const showDraftSection = computed(() => Boolean(dialog.value.draft || dialog.value.manual));
-const isDirty = computed(() => dialog.value.draft !== dialog.value.originalDraft);
+const isDirty = computed(() => (
+    dialog.value.draft !== dialog.value.originalDraft
+    || dialog.value.draftSummary !== dialog.value.originalSummary
+));
 const isBusy = computed(() => dialog.value.isGenerating || Boolean(dialog.value.characterBusyId));
 const characterPlan = computed(() => dialog.value.characterPlan ?? []);
 const pendingCharacterCount = computed(() => characterPlan.value.filter((item) => item.needsDecision).length);
@@ -117,7 +120,7 @@ async function removeInsertion() {
           </div>
           <details class="ns-context-details">
             <summary>
-              查看实际发送给 AI 的插入点上下文（前文 {{ dialog.context.before.length }} 字 / 后文 {{ dialog.context.after.length }} 字）
+              查看插入点原文上下文（前文 {{ dialog.context.before.length }} 字 / 后文 {{ dialog.context.after.length }} 字）
             </summary>
             <div class="ns-context-grid">
               <div>
