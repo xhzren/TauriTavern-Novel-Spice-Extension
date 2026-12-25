@@ -44,7 +44,11 @@
 
 ### 方式二：Git 安装
 
-TauriTavern 只接受 `http(s)` Git 仓库地址安装第三方扩展。把本仓库（包含已提交的 `dist/`）推送到 GitHub / Gitee 等，然后在酒馆的扩展管理里用仓库地址安装即可（分支里必须带 `manifest.json` 和 `dist/`）。
+本仓库已托管在 GitHub（公开仓库，包含已构建的 `dist/`）：
+
+<https://github.com/xhzren/TauriTavern-Novel-Spice-Extension>
+
+在 TauriTavern 的扩展管理里新建安装，填入上面的仓库地址即可（`main` 分支里带有 `manifest.json` 和 `dist/`）。TauriTavern 只接受匿名 `http(s)` Git 仓库，因此仓库需要保持公开；如果 Fork 到自己的账号，也用 Fork 后的地址安装。
 
 ### 修改源码后
 
