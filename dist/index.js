@@ -6872,7 +6872,47 @@ var hu = { class: "ns-shelf" }, gu = { class: "ns-shelf-header" }, _u = { class:
 		let t = e, n = Z(() => t.controller.state.dialog), r = Z(() => t.controller.state.activeNovel?.title ?? ""), i = Z(() => {
 			let e = t.controller.state.activeNovel, r = n.value.target.chapterId;
 			return e?.chapters.find((e) => e.id === r)?.title ?? "";
-		}), a = Z(() => !!n.value.target.insertionId), o = Z(() => !!(n.value.draft || n.value.manual)), s = Z(() => n.value.draft !== n.value.originalDraft || n.value.draftSummary !== n.value.originalSummary), c = Z(() => n.value.isGenerating || !!n.value.characterBusyId), l = Z(() => n.value.characterPlan ?? []), u = Z(() => l.value.filter((e) => e.needsDecision).length), d = Z(() => (t.controller.state.activeNovel?.characters.length ?? 0) > 0), f = Z(() => l.value.map((e) => e.use === "skip" ? `${e.characterName}（不注入）` : e.use === "profile" ? `${e.characterName}（基础档案）` : e.needsDecision ? `${e.characterName}（待确认）` : `${e.characterName}（${e.autoSelected ? "自动" : "已选"}）`).join("、")), p = /* @__PURE__ */ B(!1), m = /* @__PURE__ */ B(!1), h = [
+		}), a = Z(() => !!n.value.target.insertionId), o = Z(() => !!(n.value.draft || n.value.manual)), s = Z(() => n.value.draft !== n.value.originalDraft || n.value.draftSummary !== n.value.originalSummary), c = Z(() => n.value.isGenerating || !!n.value.characterBusyId), l = Z(() => n.value.characterPlan ?? []), u = Z(() => l.value.filter((e) => e.needsDecision).length), d = Z(() => (t.controller.state.activeNovel?.characters.length ?? 0) > 0), f = Z(() => l.value.map((e) => e.use === "skip" ? `${e.characterName}（不注入）` : e.use === "profile" ? `${e.characterName}（基础档案）` : e.needsDecision ? `${e.characterName}（待确认）` : `${e.characterName}（${e.autoSelected ? "自动" : "已选"}）`).join("、")), p = /* @__PURE__ */ B(!1), m = /* @__PURE__ */ B(!1), h = /* @__PURE__ */ B(null), g = /* @__PURE__ */ B(null), _ = /* @__PURE__ */ B(null), v = 0, y = !1;
+		function b() {
+			return [
+				h.value,
+				g.value,
+				_.value
+			].filter((e) => !!e);
+		}
+		function x(e) {
+			let t = e.offsetHeight - e.clientHeight;
+			e.style.height = "auto", e.style.height = `${e.scrollHeight + t}px`;
+		}
+		function S() {
+			for (let e of b()) x(e);
+		}
+		function C() {
+			y || v || typeof window > "u" || (v = window.requestAnimationFrame(() => {
+				v = 0, y || S();
+			}));
+		}
+		function w(e) {
+			let t = e.target;
+			t && x(t);
+		}
+		An(() => [
+			n.value?.instruction,
+			n.value?.draft,
+			n.value?.feedback,
+			n.value?.manual,
+			n.value?.rounds,
+			o.value
+		], () => {
+			fn(() => {
+				b().length > 0 && C();
+			});
+		}), Cr(() => {
+			C(), window.addEventListener("resize", C);
+		}), Er(() => {
+			y = !0, window.removeEventListener("resize", C), v &&= (window.cancelAnimationFrame(v), 0);
+		});
+		let T = [
 			"补充细节描写",
 			"增加人物心理活动",
 			"加入一段对话",
@@ -6880,7 +6920,7 @@ var hu = { class: "ns-shelf" }, gu = { class: "ns-shelf-header" }, _u = { class:
 			"补充动作细节",
 			"更克制一些"
 		];
-		function g() {
+		function E() {
 			if (!c.value) {
 				if (s.value) {
 					p.value = !0;
@@ -6889,19 +6929,19 @@ var hu = { class: "ns-shelf" }, gu = { class: "ns-shelf-header" }, _u = { class:
 				t.controller.closeDialog();
 			}
 		}
-		function _() {
+		function D() {
 			p.value = !1, t.controller.discardDialog();
 		}
-		async function v() {
+		async function O() {
 			p.value = !1, await t.controller.generate("fresh");
 		}
-		async function y() {
+		async function k() {
 			await t.controller.generate("optimize");
 		}
-		async function b() {
+		async function A() {
 			await t.controller.commitDraft();
 		}
-		async function x() {
+		async function j() {
 			if (a.value) {
 				if (!m.value) {
 					m.value = !0;
@@ -6912,13 +6952,13 @@ var hu = { class: "ns-shelf" }, gu = { class: "ns-shelf-header" }, _u = { class:
 		}
 		return (t, s) => (K(), q("div", {
 			class: "ns-modal-backdrop",
-			onClick: _s(g, ["self"])
+			onClick: _s(E, ["self"])
 		}, [J("div", Tf, [
 			J("header", Ef, [J("div", Df, [J("h3", null, L(a.value ? "编辑加料" : "在这里加料"), 1), J("p", Of, "《" + L(r.value) + "》 · " + L(i.value), 1)]), J("button", {
 				class: "ns-modal-close",
 				"aria-label": "关闭",
 				disabled: c.value,
-				onClick: g
+				onClick: E
 			}, " ✕ ", 8, kf)]),
 			J("div", Af, [
 				J("section", jf, [
@@ -6942,13 +6982,16 @@ var hu = { class: "ns-shelf" }, gu = { class: "ns-shelf-header" }, _u = { class:
 					}, "加料要求", -1),
 					H(J("textarea", {
 						id: "ns-instruction",
+						ref_key: "instructionEl",
+						ref: h,
 						"onUpdate:modelValue": s[1] ||= (e) => n.value.instruction = e,
-						class: "ns-textarea",
+						class: "ns-textarea ns-textarea--grow",
 						rows: "3",
 						placeholder: "例如：在这里加入一段女主发现信件后的心理活动，语气克制，带一点不安。",
-						disabled: c.value
-					}, null, 8, Gf), [[Q, n.value.instruction]]),
-					J("div", Kf, [(K(), q(G, null, U(h, (t) => J("button", {
+						disabled: c.value,
+						onInput: w
+					}, null, 40, Gf), [[Q, n.value.instruction]]),
+					J("div", Kf, [(K(), q(G, null, U(T, (t) => J("button", {
 						key: t,
 						class: "ns-chip",
 						disabled: c.value,
@@ -6963,33 +7006,39 @@ var hu = { class: "ns-shelf" }, gu = { class: "ns-shelf-header" }, _u = { class:
 					}, "加料内容（可以直接手动修改）", -1), n.value.rounds > 0 ? (K(), q("span", tp, "已完成 " + L(n.value.rounds) + " 轮 AI", 1)) : X("", !0)]),
 					H(J("textarea", {
 						id: "ns-draft",
+						ref_key: "draftEl",
+						ref: g,
 						"onUpdate:modelValue": s[3] ||= (e) => n.value.draft = e,
-						class: "ns-textarea ns-draft-textarea",
+						class: "ns-textarea ns-textarea--grow ns-draft-textarea",
 						rows: "8",
 						placeholder: "直接在这里写要插入的正文…",
-						disabled: c.value
-					}, null, 8, np), [[Q, n.value.draft]]),
+						disabled: c.value,
+						onInput: w
+					}, null, 40, np), [[Q, n.value.draft]]),
 					J("div", rp, [s[14] ||= J("label", {
 						class: "ns-label",
 						for: "ns-feedback"
 					}, "优化方向（可选）", -1), H(J("textarea", {
 						id: "ns-feedback",
+						ref_key: "feedbackEl",
+						ref: _,
 						"onUpdate:modelValue": s[4] ||= (e) => n.value.feedback = e,
-						class: "ns-textarea",
+						class: "ns-textarea ns-textarea--grow",
 						rows: "2",
 						placeholder: "例如：再克制一点，少用形容词；或：把对话写得更口语化",
-						disabled: c.value
-					}, null, 8, ip), [[Q, n.value.feedback]])]),
+						disabled: c.value,
+						onInput: w
+					}, null, 40, ip), [[Q, n.value.feedback]])]),
 					J("div", ap, [
 						J("button", {
 							class: "ns-btn ns-btn--primary",
 							disabled: c.value || !n.value.draft.trim(),
-							onClick: y
+							onClick: k
 						}, L(n.value.isGenerating ? "AI 优化中…" : "让 AI 继续优化"), 9, op),
 						J("button", {
 							class: "ns-btn",
 							disabled: c.value,
-							onClick: v
+							onClick: O
 						}, " 重新生成 ", 8, sp),
 						J("button", {
 							class: "ns-btn",
@@ -7002,7 +7051,7 @@ var hu = { class: "ns-shelf" }, gu = { class: "ns-shelf-header" }, _u = { class:
 					J("button", {
 						class: "ns-btn ns-btn--primary ns-btn--wide",
 						disabled: c.value,
-						onClick: v
+						onClick: O
 					}, L(n.value.isGenerating ? "AI 正在写…" : "调用酒馆 AI 生成加料"), 9, Xf),
 					e.controller.state.settings.applyCurrentPreset ? (K(), q("p", Zf, " 会同时加载酒馆当前的提示词预设；可在设置里关闭。 ")) : X("", !0),
 					J("button", {
@@ -7018,18 +7067,18 @@ var hu = { class: "ns-shelf" }, gu = { class: "ns-shelf-header" }, _u = { class:
 					key: 0,
 					class: "ns-btn ns-btn--danger",
 					disabled: c.value,
-					onClick: x
+					onClick: j
 				}, L(m.value ? "再点一次确认删除" : "删除这条加料"), 9, fp)) : X("", !0),
 				s[15] ||= J("span", { class: "ns-spacer" }, null, -1),
 				J("button", {
 					class: "ns-btn",
 					disabled: c.value,
-					onClick: g
+					onClick: E
 				}, "取消", 8, pp),
 				J("button", {
 					class: "ns-btn ns-btn--primary",
 					disabled: c.value || !n.value.draft.trim(),
-					onClick: b
+					onClick: A
 				}, L(a.value ? "保存修改" : "插入到这里"), 9, mp)
 			]),
 			n.value.characterSetupOpen ? (K(), ia(wf, {
@@ -7044,12 +7093,12 @@ var hu = { class: "ns-shelf" }, gu = { class: "ns-shelf-header" }, _u = { class:
 					onClick: s[6] ||= (e) => p.value = !1
 				}, "继续编辑"), J("button", {
 					class: "ns-btn ns-btn--danger-solid",
-					onClick: _
+					onClick: D
 				}, "丢弃并关闭")])
 			])])) : X("", !0)
 		])]));
 	}
-}), [["__scopeId", "data-v-b9795ee3"]]), yp = { class: "ns-modal ns-settings" }, bp = { class: "ns-modal-head" }, xp = { class: "ns-modal-body" }, Sp = { class: "ns-field-grid" }, Cp = { class: "ns-field" }, wp = { class: "ns-field" }, Tp = { class: "ns-field" }, Ep = { class: "ns-field" }, Dp = { class: "ns-check-row" }, Op = { class: "ns-settings-section" }, kp = { class: "ns-field-grid" }, Ap = { class: "ns-field" }, jp = { class: "ns-field" }, Mp = { class: "ns-field" }, Np = { class: "ns-check-row" }, Pp = { class: "ns-modal-foot" }, Fp = ["disabled"], Ip = ["disabled"], Lp = ["disabled"], Rp = /* @__PURE__ */ Gs(/* @__PURE__ */ cr({
+}), [["__scopeId", "data-v-9729564f"]]), yp = { class: "ns-modal ns-settings" }, bp = { class: "ns-modal-head" }, xp = { class: "ns-modal-body" }, Sp = { class: "ns-field-grid" }, Cp = { class: "ns-field" }, wp = { class: "ns-field" }, Tp = { class: "ns-field" }, Ep = { class: "ns-field" }, Dp = { class: "ns-check-row" }, Op = { class: "ns-settings-section" }, kp = { class: "ns-field-grid" }, Ap = { class: "ns-field" }, jp = { class: "ns-field" }, Mp = { class: "ns-field" }, Np = { class: "ns-check-row" }, Pp = { class: "ns-modal-foot" }, Fp = ["disabled"], Ip = ["disabled"], Lp = ["disabled"], Rp = /* @__PURE__ */ Gs(/* @__PURE__ */ cr({
 	__name: "SettingsDialog",
 	props: { controller: {} },
 	setup(e) {

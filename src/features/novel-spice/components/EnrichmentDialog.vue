@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { NovelSpiceFeatureController } from '../controller';
 import CharacterStateSetup from './CharacterStateSetup.vue';
 
@@ -37,6 +37,83 @@ const characterSummary = computed(() => characterPlan.value.map((item) => {
 
 const closeConfirm = ref(false);
 const deleteConfirm = ref(false);
+
+const instructionEl = ref<HTMLTextAreaElement | null>(null);
+const draftEl = ref<HTMLTextAreaElement | null>(null);
+const feedbackEl = ref<HTMLTextAreaElement | null>(null);
+let resizeFrame = 0;
+let disposed = false;
+
+function getTextareas(): HTMLTextAreaElement[] {
+    return [instructionEl.value, draftEl.value, feedbackEl.value]
+        .filter((element): element is HTMLTextAreaElement => Boolean(element));
+}
+
+function resizeTextarea(element: HTMLTextAreaElement) {
+    const borderHeight = element.offsetHeight - element.clientHeight;
+    element.style.height = 'auto';
+    element.style.height = `${element.scrollHeight + borderHeight}px`;
+}
+
+function resizeTextareas() {
+    for (const element of getTextareas()) {
+        resizeTextarea(element);
+    }
+}
+
+function scheduleTextareaResize() {
+    if (disposed || resizeFrame) {
+        return;
+    }
+    if (typeof window === 'undefined') {
+        return;
+    }
+    resizeFrame = window.requestAnimationFrame(() => {
+        resizeFrame = 0;
+        if (!disposed) {
+            resizeTextareas();
+        }
+    });
+}
+
+function onTextareaInput(event: Event) {
+    const element = event.target as HTMLTextAreaElement | null;
+    if (element) {
+        resizeTextarea(element);
+    }
+}
+
+watch(
+    () => [
+        dialog.value?.instruction,
+        dialog.value?.draft,
+        dialog.value?.feedback,
+        dialog.value?.manual,
+        dialog.value?.rounds,
+        showDraftSection.value,
+    ],
+    () => {
+        nextTick(() => {
+            if (getTextareas().length > 0) {
+                scheduleTextareaResize();
+            }
+        });
+    },
+);
+
+onMounted(() => {
+    scheduleTextareaResize();
+    window.addEventListener('resize', scheduleTextareaResize);
+});
+
+onBeforeUnmount(() => {
+    disposed = true;
+    window.removeEventListener('resize', scheduleTextareaResize);
+    if (resizeFrame) {
+        window.cancelAnimationFrame(resizeFrame);
+        resizeFrame = 0;
+    }
+});
 
 const chips = [
     '补充细节描写',
@@ -159,11 +236,13 @@ async function removeInsertion() {
           <label class="ns-label" for="ns-instruction">加料要求</label>
           <textarea
             id="ns-instruction"
+            ref="instructionEl"
             v-model="dialog.instruction"
-            class="ns-textarea"
+            class="ns-textarea ns-textarea--grow"
             rows="3"
             placeholder="例如：在这里加入一段女主发现信件后的心理活动，语气克制，带一点不安。"
             :disabled="isBusy"
+            @input="onTextareaInput"
           ></textarea>
           <div class="ns-chips">
             <button
@@ -208,22 +287,26 @@ async function removeInsertion() {
           </div>
           <textarea
             id="ns-draft"
+            ref="draftEl"
             v-model="dialog.draft"
-            class="ns-textarea ns-draft-textarea"
+            class="ns-textarea ns-textarea--grow ns-draft-textarea"
             rows="8"
             placeholder="直接在这里写要插入的正文…"
             :disabled="isBusy"
+            @input="onTextareaInput"
           ></textarea>
 
           <div class="ns-feedback">
             <label class="ns-label" for="ns-feedback">优化方向（可选）</label>
             <textarea
               id="ns-feedback"
+              ref="feedbackEl"
               v-model="dialog.feedback"
-              class="ns-textarea"
+              class="ns-textarea ns-textarea--grow"
               rows="2"
               placeholder="例如：再克制一点，少用形容词；或：把对话写得更口语化"
               :disabled="isBusy"
+              @input="onTextareaInput"
             ></textarea>
           </div>
 
@@ -297,6 +380,11 @@ async function removeInsertion() {
 .ns-enrich {
   width: min(100%, 640px);
   position: relative;
+}
+
+.ns-enrich .ns-textarea--grow {
+  resize: none;
+  overflow-y: hidden;
 }
 
 .ns-enrich-title {
