@@ -1,7 +1,7 @@
 {
   "name": "tauritavern-novel-spice-extension",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.0.1",
   "type": "module",
   "scripts": {
     "typecheck": "vue-tsc -b",

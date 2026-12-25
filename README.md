@@ -25,7 +25,7 @@
 
 ## 环境要求
 
-- TauriTavern 2.0.0 及以上（依赖扩展持久化存储 `api.extension.store` 与 `SillyTavern.getContext().generateRaw`）。
+- TauriTavern 的 SillyTavern 客户端版本 1.16.0 及以上（扩展声明 `minimum_client_version: 1.16.0`；运行时依赖扩展持久化存储 `api.extension.store` 与 `SillyTavern.getContext().generateRaw`，缺少时对应功能会被自动隐藏）。
 - 在酒馆里已经配置好可用的文本生成 API（OpenAI 兼容、Claude、Gemini、本地文本补全等均可，只要能通过酒馆发消息）。
 - 最低客户端版本写在 `manifest.json` 的 `minimum_client_version`。
 

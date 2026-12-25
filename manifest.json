@@ -1,11 +1,11 @@
 {
   "display_name": "小说加料器",
   "author": "Darkatse (template) / Novel Spice",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "js": "dist/index.js",
   "css": "dist/style.css",
   "auto_update": false,
-  "minimum_client_version": "2.0.0",
+  "minimum_client_version": "1.16.0",
   "dependencies": [],
   "homePage": "https://github.com/xhzren/TauriTavern-Novel-Spice-Extension"
 }
