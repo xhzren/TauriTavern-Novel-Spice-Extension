@@ -19,9 +19,14 @@
   - 也可以不调用 AI，直接手动填写正文。
 - **原位插入**：确认后插入到打开弹窗时的锚点处；点已有的加料块可以再次编辑、优化或删除。原文永远不会被改写，删除加料即可恢复原样。
 - **本地保存**：小说、加料、设置都保存在 TauriTavern 扩展持久化存储（`api.extension.store`，位于酒馆数据目录 `_tauritavern/extension-store/novel-spice/`）。
+- **阅读与加料记忆**：
+  - 每本书记住最后浏览的章节、章节内滚动位置（顶部可见段落 + 滚动比例）；
+  - 记住上次选择的加料位置（章节、插入点、是否为编辑已有加料）以及输入的加料要求、草稿、优化方向、撤销历史和手动模式；
+  - 再次打开这本书会自动回到上次章节和位置；点同一处「＋加料」或加料块会自动带出上次内容；阅读器顶部出现「上次加料」条，可一键继续（✕ 清除这条记忆）；
+  - 记忆独立存放，滚动 / 打字时自动防抖保存，随「导出数据」备份与导入，删除小说时一并删除。
 - **导入导出**：
   - 整本小说导出为 TXT（可选把加料用【加料开始】/【加料结束】标记）；
-  - 插件数据导出为 JSON 备份（包含全部小说、加料与设置），可再导入恢复；导入时同一本小说 ID 会覆盖，其余保留。
+  - 插件数据导出为 JSON 备份（包含全部小说、加料、阅读记忆与设置），可再导入恢复；导入时同一本小说 ID 会覆盖，其余保留。
 - **设置**：上下文前文 / 后文长度、回复长度上限（tokens，0 为模型默认）、系统提示词、是否自动套用当前预设、导出时是否标记加料。悬浮球 / 日夜主题 / 自定义图标等外壳设置仍沿用模板能力。
 
 ## 环境要求
@@ -74,7 +79,11 @@ npm run test:logic  # 纯逻辑自测（章节解析、合并、存储、提示�
    - 也可以补充「优化方向」，点「让 AI 继续优化」，可反复多轮；
    - 可以「重新生成」「撤销上一步」。
 6. 满意后点「插入到这里」（编辑已有加料时为「保存修改」）。阅读器中原位置会出现高亮的加料块，此后可随时点它继续编辑或删除。
-7. 书架页面提供：
+7. 下次进入同一本书时会自动回到上次章节和滚动位置。之前选择并填写过加料时：
+   - 点上次同一处「＋加料」（或上一次加料使用的插入位置）会自动带出上次的加料要求与草稿；
+   - 阅读器顶部会出现「上次加料」条，点一下即可直接继续；点右端「✕」可清除记忆；
+   - 点开已有加料块时，也会恢复上次未保存的修改、优化方向和撤销历史。
+8. 书架页面提供：
    - 「导出 TXT」：导出整本（含已插入的加料）；阅读器顶部也有导出按钮；
    - 「导出数据」：导出包含全部小说和设置的 JSON 备份；
    - 「导入数据」：选择备份 JSON，确认后导入；
@@ -86,18 +95,22 @@ npm run test:logic  # 纯逻辑自测（章节解析、合并、存储、提示�
   - 索引：`data_root/_tauritavern/extension-store/novel-spice/kv/meta/index.json`
   - 设置：`data_root/_tauritavern/extension-store/novel-spice/kv/meta/settings.json`
   - 每本小说：`data_root/_tauritavern/extension-store/novel-spice/kv/novels/<novelId>.json`
+  - 每本书的阅读 / 加料记忆：`data_root/_tauritavern/extension-store/novel-spice/kv/memory/<novelId>.json`
 - 清理应用数据 / 更换数据目录会一起迁移这些文件；「导出数据」可用于手动备份或换设备迁移。
 - 备份 JSON 结构：
 
 ```json
 {
   "format": "novel-spice-backup",
-  "version": 1,
+  "version": 2,
   "exportedAt": 1798194878160,
-  "settings": { "contextBefore": 1200, "contextAfter": 600, "responseLength": 0, "systemPrompt": "...", "markInsertionsOnExport": false },
-  "novels": [ { "id": "novel-...", "title": "...", "chapters": [ { "id": "ch-...", "title": "...", "text": "...", "insertions": [ { "id": "ins-...", "anchor": 5, "order": 0, "content": "...", "createdAt": 1, "updatedAt": 1 } ] } ] } ]
+  "settings": { "contextBefore": 1200, "contextAfter": 600, "responseLength": 0, "systemPrompt": "...", "markInsertionsOnExport": false, "applyCurrentPreset": true },
+  "novels": [ { "id": "novel-...", "title": "...", "chapters": [ { "id": "ch-...", "title": "...", "text": "...", "insertions": [ { "id": "ins-...", "anchor": 5, "order": 0, "content": "...", "createdAt": 1, "updatedAt": 1 } ] } ] } ],
+  "memories": [ { "bookId": "novel-...", "lastChapterId": "ch-...", "scrollRatio": 0.42, "scrollAnchor": 12, "dialog": { "chapterId": "ch-...", "anchor": 5, "insertionId": null, "selectedText": "...", "instruction": "...", "feedback": "", "draft": "...", "draftHistory": [], "rounds": 1, "manual": false }, "updatedAt": 1 } ]
 }
 ```
+
+旧版（版本 1）备份没有 `memories` 字段，导入后小说与设置照常恢复，记忆按无数据处理。
 
 ## 加料存储原理
 
@@ -130,7 +143,8 @@ npm run test:logic  # 纯逻辑自测（章节解析、合并、存储、提示�
 - 插件是纯前端 ES module，打包为 `dist/index.js` + `dist/style.css`（Vue 3 已打进去，无外部运行时依赖）。
 - 测试脚本：
   - `scripts/selftest.ts`：分章 / Markdown 标题 / 合并 / 锚点偏移 / 上下文 / 提示词 / 清洗；
-  - `scripts/selftest-storage.ts`：扩展存储读写、索引重建、备份导入导出；
+  - `scripts/selftest-storage.ts`：扩展存储读写、索引重建、备份导入导出、阅读记忆读写与旧备份兼容；
+  - `scripts/selftest-controller.ts`：用内存扩展存储模拟「打开书 → 切章 → 滚动 → 填加料 → 关闭 → 重新进入」的记忆恢复流程；
   - `scripts/ssr-check.mjs`：对所有界面状态做 SSR 渲染冒烟检查（需要 `@vitejs` 开发依赖，运行 `node scripts/ssr-check.mjs`）。
 
 ## 项目结构
@@ -151,7 +165,7 @@ src/
     ├── model.ts               分章、锚点、合并、导出、导入规范化
     ├── prompt.ts              提示词组装与 AI 输出清洗
     ├── preset.ts              当前酒馆预设 → 生成请求（消息数组）
-    ├── storage.ts             扩展存储封装（索引 / 设置 / 备份）
+    ├── storage.ts             扩展存储封装（索引 / 设置 / 阅读记忆 / 备份）
     ├── download.ts            文件下载与上传编码识别
     └── components/            书架、阅读器、加料弹窗、设置弹窗等
 ```
@@ -162,6 +176,7 @@ src/
 - 上传文件上限 50 MB，备份文件上限 100 MB。
 - 分章依赖标题启发式，非标准排版的文本可能需要手动确认章节结果；不接受单独修改章节标题。
 - 每次修改都会重写该本小说的整份 JSON，特别大的单本小说可能保存稍慢。
+- 每本书只保留最近一次阅读位置和最近一次加料弹窗内容；记忆写入有约 0.6 秒防抖，应用被强制终止时最后瞬间的滚动 / 输入可能来不及落盘。
 - AI 生成依赖酒馆已配置的模型连接；生成期间请勿在酒馆里同时发送聊天消息。
 - 插件数据只在本机，不做云同步；跨设备请用「导出数据 / 导入数据」。
 - 界面仅中文（`zh-Hans`）。

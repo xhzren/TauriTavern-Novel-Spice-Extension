@@ -46,6 +46,43 @@ export interface NovelSummary {
     updatedAt: number;
 }
 
+export interface NovelDialogMemory {
+    chapterId: string;
+    anchor: number;
+    insertionId: string | null;
+    selectedText: string;
+    instruction: string;
+    feedback: string;
+    draft: string;
+    draftHistory: string[];
+    rounds: number;
+    manual: boolean;
+}
+
+export interface NovelMemory {
+    bookId: string;
+    lastChapterId: string | null;
+    /** 章节滚动比例 0..1。 */
+    scrollRatio: number;
+    /** 屏幕顶部可见段落对应的原文字符偏移，用于回到同一段文本。 */
+    scrollAnchor: number | null;
+    dialog: NovelDialogMemory | null;
+    updatedAt: number;
+}
+
+export const MAX_DIALOG_HISTORY = 30;
+
+export function createNovelMemory(bookId: string): NovelMemory {
+    return {
+        bookId,
+        lastChapterId: null,
+        scrollRatio: 0,
+        scrollAnchor: null,
+        dialog: null,
+        updatedAt: Date.now(),
+    };
+}
+
 const ID_PATTERN = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,79}$/;
 
 export function createId(prefix: string): string {
@@ -400,6 +437,92 @@ export function normalizeNovel(raw: unknown): NovelBook | null {
         updatedAt: typeof record.updatedAt === 'number' ? safeTimestamp(record.updatedAt) : createdAt,
         chapters,
         sourceFileName: typeof record.sourceFileName === 'string' ? record.sourceFileName : undefined,
+    };
+}
+
+/* ------------------------------------------------------------------ */
+/* 阅读与加料记忆                                                       */
+/* ------------------------------------------------------------------ */
+
+function readMemoryText(value: unknown): string {
+    return typeof value === 'string' ? normalizeText(value) : '';
+}
+
+export function normalizeNovelMemory(raw: unknown, bookId?: string): NovelMemory | null {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        return null;
+    }
+
+    const record = raw as Record<string, unknown>;
+    const resolvedBookId = typeof bookId === 'string' && bookId.trim()
+        ? bookId.trim()
+        : (typeof record.bookId === 'string' ? record.bookId.trim() : '');
+    if (!resolvedBookId) {
+        return null;
+    }
+
+    const ratio = record.scrollRatio;
+    const scrollRatio = typeof ratio === 'number' && Number.isFinite(ratio)
+        ? Math.max(0, Math.min(1, ratio))
+        : 0;
+
+    const anchor = record.scrollAnchor;
+    const scrollAnchor = typeof anchor === 'number' && Number.isFinite(anchor) && anchor >= 0
+        ? Math.floor(anchor)
+        : null;
+
+    const lastChapterId = typeof record.lastChapterId === 'string' && record.lastChapterId.trim()
+        ? record.lastChapterId
+        : null;
+
+    let dialog: NovelDialogMemory | null = null;
+    const dialogRecord = record.dialog;
+    if (dialogRecord && typeof dialogRecord === 'object' && !Array.isArray(dialogRecord)) {
+        const rawDialog = dialogRecord as Record<string, unknown>;
+        if (typeof rawDialog.chapterId === 'string' && rawDialog.chapterId.trim()) {
+            const rawAnchor = rawDialog.anchor;
+            const anchorValue = typeof rawAnchor === 'number' && Number.isFinite(rawAnchor)
+                ? Math.max(0, Math.floor(rawAnchor))
+                : 0;
+            const rawHistory = Array.isArray(rawDialog.draftHistory) ? rawDialog.draftHistory : [];
+            const draftHistory = rawHistory
+                .filter((entry): entry is string => typeof entry === 'string')
+                .map((entry) => normalizeText(entry))
+                .filter((entry) => entry.trim().length > 0)
+                .slice(-MAX_DIALOG_HISTORY);
+            const rawRounds = rawDialog.rounds;
+            const rounds = typeof rawRounds === 'number' && Number.isFinite(rawRounds)
+                ? Math.max(0, Math.floor(rawRounds))
+                : 0;
+
+            dialog = {
+                chapterId: rawDialog.chapterId,
+                anchor: anchorValue,
+                insertionId: typeof rawDialog.insertionId === 'string' && rawDialog.insertionId
+                    ? rawDialog.insertionId
+                    : null,
+                selectedText: readMemoryText(rawDialog.selectedText),
+                instruction: readMemoryText(rawDialog.instruction),
+                feedback: readMemoryText(rawDialog.feedback),
+                draft: readMemoryText(rawDialog.draft),
+                draftHistory,
+                rounds,
+                manual: Boolean(rawDialog.manual),
+            };
+        }
+    }
+
+    const updatedAt = typeof record.updatedAt === 'number' && Number.isFinite(record.updatedAt) && record.updatedAt > 0
+        ? Math.floor(record.updatedAt)
+        : Date.now();
+
+    return {
+        bookId: resolvedBookId,
+        lastChapterId,
+        scrollRatio,
+        scrollAnchor,
+        dialog,
+        updatedAt,
     };
 }
 

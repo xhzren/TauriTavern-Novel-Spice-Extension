@@ -65,6 +65,34 @@ assert.equal(index[0].id, novel.id);
 const loaded = await store.loadNovel(novel.id);
 assert.equal(loaded?.chapters[0].insertions[0].content, '门轴轻轻响了一声。');
 
+const bookMemory = {
+    bookId: novel.id,
+    lastChapterId: novel.chapters[0].id,
+    scrollRatio: 0.42,
+    scrollAnchor: 4,
+    dialog: {
+        chapterId: novel.chapters[0].id,
+        anchor: 4,
+        insertionId: null,
+        selectedText: '门',
+        instruction: '加一段心理描写',
+        feedback: '更克制',
+        draft: '她盯着门。',
+        draftHistory: ['旧稿'],
+        rounds: 2,
+        manual: false,
+    },
+    updatedAt: 1234,
+};
+await store.saveMemory(bookMemory as any);
+const loadedMemory = await store.loadMemory(novel.id);
+assert.equal(loadedMemory?.lastChapterId, novel.chapters[0].id);
+assert.equal(loadedMemory?.scrollRatio, 0.42);
+assert.equal(loadedMemory?.scrollAnchor, 4);
+assert.equal(loadedMemory?.dialog?.draft, '她盯着门。');
+assert.deepEqual(loadedMemory?.dialog?.draftHistory, ['旧稿']);
+assert.equal(loadedMemory?.dialog?.instruction, '加一段心理描写');
+
 const settings: NovelSpiceSettings = { ...DEFAULT_SETTINGS, contextBefore: 500, responseLength: 800, markInsertionsOnExport: true };
 await store.saveSettings(settings);
 const loadedSettings = await store.loadSettings();
@@ -74,7 +102,10 @@ assert.equal(loadedSettings.markInsertionsOnExport, true);
 
 const backup = await store.exportBackup();
 assert.equal(backup.format, 'novel-spice-backup');
+assert.equal(backup.version, 2);
 assert.equal(backup.novels.length, 1);
+assert.equal(backup.memories.length, 1);
+assert.equal(backup.memories[0].dialog?.draft, '她盯着门。');
 assert.equal(backup.settings.contextBefore, 500);
 
 const memory2 = createMemoryStore();
@@ -86,6 +117,15 @@ const index2 = await store2.loadIndex();
 assert.equal(index2.length, 1);
 assert.equal(index2[0].id, novel.id);
 assert.equal((await store2.loadNovel(novel.id))?.chapters[0].insertions.length, 1);
+assert.equal((await store2.loadMemory(novel.id))?.dialog?.draft, '她盯着门。');
+assert.equal(imported.memories.length, 1);
+
+// v1 备份（没有 memories）：导入后不保留过期记忆
+const v1Backup = { ...backup };
+delete (v1Backup as { memories?: unknown }).memories;
+v1Backup.version = 1;
+await store2.importBackup(JSON.parse(JSON.stringify(v1Backup)));
+assert.equal(await store2.loadMemory(novel.id), null);
 
 // 从 novels 表重建缺失的索引
 const memory3 = createMemoryStore();
@@ -96,6 +136,7 @@ assert.equal((await store3.loadIndex()).length, 1);
 await store2.deleteNovel(novel.id);
 assert.equal((await store2.loadIndex()).length, 0);
 assert.equal(await store2.loadNovel(novel.id), null);
+assert.equal(await store2.loadMemory(novel.id), null);
 
 await assert.rejects(() => store2.importBackup({ nope: true }), /不是小说加料器/);
 await assert.rejects(() => store2.importBackup({ novels: [] }), /没有可用/);

@@ -3,10 +3,13 @@ import {
     buildDisplayBlocks,
     buildNovelExportText,
     computeMergedOffset,
+    createNovelMemory,
     createNovelFromText,
     extractInsertionContext,
     getMergedChapterText,
+    MAX_DIALOG_HISTORY,
     normalizeNovel,
+    normalizeNovelMemory,
     parseNovelText,
     type NovelChapter,
 } from '../src/features/novel-spice/model.ts';
@@ -230,6 +233,57 @@ assert.ok(String(textRequest.prompt).endsWith(PRESET_TASK_OVERRIDE_NOTE));
 assert.equal(DEFAULT_SETTINGS.applyCurrentPreset, true);
 assert.equal(normalizeSettings({}).applyCurrentPreset, true);
 assert.equal(normalizeSettings({ applyCurrentPreset: false }).applyCurrentPreset, false);
+
+// 9. 阅读与加料记忆规范化
+const emptyMemory = createNovelMemory('novel-1');
+assert.equal(emptyMemory.lastChapterId, null);
+assert.equal(emptyMemory.scrollRatio, 0);
+assert.equal(emptyMemory.scrollAnchor, null);
+assert.equal(emptyMemory.dialog, null);
+
+const normalizedMemory = normalizeNovelMemory({
+    bookId: 'ignored-book',
+    lastChapterId: 'ch-1',
+    scrollRatio: 1.7,
+    scrollAnchor: 123.9,
+    dialog: {
+        chapterId: 'ch-1',
+        anchor: -4,
+        insertionId: '',
+        selectedText: '  门  ',
+        instruction: '加一段',
+        feedback: '',
+        draft: '草稿',
+        draftHistory: ['a', 1, '', 'b'],
+        rounds: -2,
+        manual: 1,
+    },
+    updatedAt: 1000,
+}, 'novel-2');
+assert.ok(normalizedMemory);
+assert.equal(normalizedMemory.bookId, 'novel-2');
+assert.equal(normalizedMemory.lastChapterId, 'ch-1');
+assert.equal(normalizedMemory.scrollRatio, 1);
+assert.equal(normalizedMemory.scrollAnchor, 123);
+assert.ok(normalizedMemory.dialog);
+assert.equal(normalizedMemory.dialog.anchor, 0);
+assert.equal(normalizedMemory.dialog.insertionId, null);
+assert.deepEqual(normalizedMemory.dialog.draftHistory, ['a', 'b']);
+assert.equal(normalizedMemory.dialog.rounds, 0);
+assert.equal(normalizedMemory.dialog.manual, true);
+assert.equal(normalizedMemory.dialog.selectedText, '  门  ');
+assert.equal(normalizedMemory.updatedAt, 1000);
+
+const noDialogMemory = normalizeNovelMemory({ bookId: 'novel-1', dialog: { chapterId: '', anchor: 1 } });
+assert.ok(noDialogMemory);
+assert.equal(noDialogMemory.dialog, null);
+assert.equal(normalizeNovelMemory(null), null);
+assert.equal(normalizeNovelMemory({}), null);
+const hugeHistory = Array.from({ length: MAX_DIALOG_HISTORY + 5 }, (_, index) => `d${index}`);
+assert.equal(
+    normalizeNovelMemory({ bookId: 'b', dialog: { chapterId: 'c', draftHistory: hugeHistory } })!.dialog!.draftHistory.length,
+    MAX_DIALOG_HISTORY,
+);
 
 console.log('selftest ok:', {
     parsedChapters: parsed.chapters.length,

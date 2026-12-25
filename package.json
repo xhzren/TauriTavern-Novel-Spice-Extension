@@ -1,14 +1,14 @@
 {
   "name": "tauritavern-novel-spice-extension",
   "private": true,
-  "version": "1.0.2",
+  "version": "1.0.3",
   "type": "module",
   "scripts": {
     "typecheck": "vue-tsc -b",
     "dev": "vite",
     "build": "npm run typecheck && vite build",
     "preview": "vite preview",
-    "test:logic": "mkdir -p node_modules/.cache && rolldown scripts/selftest.ts --format esm -o node_modules/.cache/selftest.mjs && node node_modules/.cache/selftest.mjs && rolldown scripts/selftest-storage.ts --format esm -o node_modules/.cache/selftest-storage.mjs && node node_modules/.cache/selftest-storage.mjs"
+    "test:logic": "mkdir -p node_modules/.cache && rolldown scripts/selftest.ts --format esm -o node_modules/.cache/selftest.mjs && node node_modules/.cache/selftest.mjs && rolldown scripts/selftest-storage.ts --format esm -o node_modules/.cache/selftest-storage.mjs && node node_modules/.cache/selftest-storage.mjs && rolldown scripts/selftest-controller.ts --format esm -o node_modules/.cache/selftest-controller.mjs && node node_modules/.cache/selftest-controller.mjs"
   },
   "dependencies": {
     "vue": "^3.5.30"

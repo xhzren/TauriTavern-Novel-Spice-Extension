@@ -19,6 +19,10 @@ function makeController(stateOverrides = {}) {
         activeNovel: null,
         activeChapterId: null,
         view: 'shelf',
+        memory: null,
+        pendingScrollRatio: 0,
+        pendingScrollAnchor: null,
+        scrollRestoreToken: 0,
         settings: { contextBefore: 1200, contextAfter: 600, responseLength: 0, systemPrompt: 'x', markInsertionsOnExport: false, applyCurrentPreset: true },
         settingsDraft: null,
         dialog: null,
@@ -86,6 +90,40 @@ const states = {
         activeNovel: novel,
         activeChapterId: 'ch-1',
         novels: [novelSummary],
+        memory: {
+            bookId: novel.id,
+            lastChapterId: 'ch-1',
+            scrollRatio: 0.42,
+            scrollAnchor: 0,
+            dialog: null,
+            updatedAt: 1,
+        },
+        pendingScrollRatio: 0.42,
+    }),
+    readerMemory: makeController({
+        view: 'reader',
+        activeNovel: novel,
+        activeChapterId: 'ch-1',
+        novels: [novelSummary],
+        memory: {
+            bookId: novel.id,
+            lastChapterId: 'ch-1',
+            scrollRatio: 0.3,
+            scrollAnchor: 0,
+            dialog: {
+                chapterId: 'ch-1',
+                anchor: 5,
+                insertionId: null,
+                selectedText: '门',
+                instruction: '加一段心理描写',
+                feedback: '',
+                draft: '她盯着门，迟迟没有动。',
+                draftHistory: [],
+                rounds: 1,
+                manual: false,
+            },
+            updatedAt: 2,
+        },
     }),
     dialogNew: makeController({
         view: 'reader',
@@ -139,6 +177,10 @@ for (const [name, controller] of Object.entries(states)) {
         }
         if (name === 'dialogDraft' && !html.includes('保存修改')) throw new Error('missing save label');
         if (name === 'confirmDelete' && !html.includes('删除小说')) throw new Error('missing delete confirm');
+        if (name === 'readerMemory') {
+            if (!html.includes('上次加料')) throw new Error('missing remembered enrichment bar');
+            if (!html.includes('她盯着门，迟迟没有动。')) throw new Error('missing remembered draft preview');
+        }
         if (name === 'settings' && !html.includes('自动套用酒馆当前预设')) throw new Error('missing preset toggle');
     } catch (error) {
         failures += 1;

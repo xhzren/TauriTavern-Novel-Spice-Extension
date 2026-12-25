@@ -25,6 +25,24 @@ const chapterIndex = computed(() => {
 });
 const blocks = computed(() => (chapter.value ? buildDisplayBlocks(chapter.value) : []));
 const chapterWordCount = computed(() => (chapter.value ? getMergedChapterText(chapter.value).length : 0));
+const rememberedDialog = computed(() => {
+    const dialogMemory = props.controller.state.memory?.dialog;
+    if (!dialogMemory || dialogMemory.insertionId) {
+        return null;
+    }
+    if (!dialogMemory.instruction.trim() && !dialogMemory.draft.trim()) {
+        return null;
+    }
+    return dialogMemory;
+});
+const rememberedDialogPreview = computed(() => {
+    const dialogMemory = rememberedDialog.value;
+    if (!dialogMemory) {
+        return '';
+    }
+    const text = (dialogMemory.draft.trim() || dialogMemory.instruction.trim()).replace(/\s+/g, ' ');
+    return text.length > 26 ? `${text.slice(0, 26)}…` : text;
+});
 
 const articleRef = ref<HTMLElement | null>(null);
 const scrollRef = ref<HTMLElement | null>(null);
@@ -120,22 +138,115 @@ function scheduleSelectionCheck() {
     });
 }
 
-watch(
-    () => props.controller.state.activeChapterId,
-    async () => {
-        pendingSelection.value = null;
-        await nextTick();
-        if (scrollRef.value) {
-            scrollRef.value.scrollTop = 0;
+let scrollSaveTimer: ReturnType<typeof setTimeout> | null = null;
+
+function readScrollInfo(): { ratio: number; anchor: number | null } {
+    const element = scrollRef.value;
+    if (!element) {
+        return { ratio: 0, anchor: null };
+    }
+    const max = element.scrollHeight - element.clientHeight;
+    const ratio = max > 0 ? element.scrollTop / max : 0;
+    if (element.scrollTop <= 2) {
+        return { ratio: 0, anchor: null };
+    }
+    const containerTop = element.getBoundingClientRect().top;
+    let anchor: number | null = null;
+    const paragraphs = element.querySelectorAll<HTMLElement>('.ns-para[data-orig-start]');
+    for (const paragraph of paragraphs) {
+        if (paragraph.getBoundingClientRect().bottom > containerTop + 1) {
+            const value = Number(paragraph.dataset.origStart);
+            anchor = Number.isFinite(value) ? value : null;
+            break;
         }
+    }
+    return {
+        ratio: Math.max(0, Math.min(1, ratio)),
+        anchor,
+    };
+}
+
+function flushScrollPosition() {
+    if (!scrollSaveTimer) {
+        return;
+    }
+    clearTimeout(scrollSaveTimer);
+    scrollSaveTimer = null;
+    const info = readScrollInfo();
+    props.controller.updateReaderScroll(info.ratio, info.anchor);
+}
+
+function handleScroll() {
+    if (scrollSaveTimer) {
+        clearTimeout(scrollSaveTimer);
+    }
+    scrollSaveTimer = setTimeout(() => {
+        scrollSaveTimer = null;
+        const info = readScrollInfo();
+        props.controller.updateReaderScroll(info.ratio, info.anchor);
+    }, 250);
+}
+
+function restoreScrollPosition() {
+    const element = scrollRef.value;
+    if (!element) {
+        return;
+    }
+    const ratio = props.controller.state.pendingScrollRatio;
+    if (ratio <= 0.001) {
+        element.scrollTop = 0;
+        return;
+    }
+    const anchor = props.controller.state.pendingScrollAnchor;
+    if (anchor !== null) {
+        const candidates = element.querySelectorAll<HTMLElement>('[data-orig-start]');
+        for (const candidate of candidates) {
+            if (Number(candidate.dataset.origStart) === anchor) {
+                const top = candidate.getBoundingClientRect().top
+                    - element.getBoundingClientRect().top
+                    + element.scrollTop - 8;
+                element.scrollTop = Math.max(0, top);
+                return;
+            }
+        }
+    }
+    const max = element.scrollHeight - element.clientHeight;
+    element.scrollTop = max > 0 ? Math.max(0, Math.min(1, ratio)) * max : 0;
+}
+
+async function applyRestoredScroll() {
+    pendingSelection.value = null;
+    await nextTick();
+    window.requestAnimationFrame(restoreScrollPosition);
+}
+
+function closeBook() {
+    flushScrollPosition();
+    props.controller.closeNovel();
+}
+
+watch(
+    () => [
+        props.controller.state.activeNovel?.id,
+        props.controller.state.activeChapterId,
+        props.controller.state.scrollRestoreToken,
+    ] as const,
+    () => {
+        if (scrollSaveTimer) {
+            clearTimeout(scrollSaveTimer);
+            scrollSaveTimer = null;
+        }
+        void applyRestoredScroll();
     },
 );
 
 onMounted(() => {
     document.addEventListener('selectionchange', scheduleSelectionCheck);
+    void applyRestoredScroll();
 });
 
 onBeforeUnmount(() => {
+    flushScrollPosition();
     document.removeEventListener('selectionchange', scheduleSelectionCheck);
     if (selectionFrame) {
         window.cancelAnimationFrame(selectionFrame);
@@ -159,7 +270,7 @@ function selectionPreview(text: string): string {
     <template v-if="novel && chapter">
       <header class="ns-reader-head">
         <div class="ns-reader-top">
-          <button class="ns-btn ns-btn--small" @click="controller.closeNovel()">← 书架</button>
+          <button class="ns-btn ns-btn--small" @click="closeBook">← 书架</button>
           <div class="ns-reader-book" :title="novel.title">{{ novel.title }}</div>
           <div class="ns-reader-top-actions">
             <button class="ns-btn ns-btn--small" @click="controller.exportNovel(novel.id)">导出</button>
@@ -188,9 +299,23 @@ function selectionPreview(text: string): string {
             下一章
           </button>
         </div>
+
+        <div v-if="rememberedDialog" class="ns-memory-bar">
+          <button class="ns-memory-main" @click="controller.resumeRememberedDialog()">
+            <span class="ns-memory-tag">上次加料</span>
+            <span class="ns-memory-preview">{{ rememberedDialogPreview }}</span>
+          </button>
+          <button
+            class="ns-memory-clear"
+            aria-label="清除上次加料记忆"
+            @click="controller.clearRememberedDialog()"
+          >
+            ✕
+          </button>
+        </div>
       </header>
 
-      <div ref="scrollRef" class="ns-reader-scroll">
+      <div ref="scrollRef" class="ns-reader-scroll" @scroll.passive="handleScroll">
         <article ref="articleRef" class="ns-article">
           <h3 class="ns-chapter-title">{{ chapter.title }}</h3>
           <div class="ns-chapter-meta-row">
@@ -319,6 +444,63 @@ function selectionPreview(text: string): string {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.ns-memory-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 2px 2px 2px 4px;
+  border-radius: 10px;
+  border: 1px solid var(--ttce-border);
+  background: var(--ttce-chip-bg);
+}
+
+.ns-memory-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 4px;
+  border: none;
+  background: transparent;
+  color: var(--ttce-text);
+  cursor: pointer;
+  text-align: left;
+}
+
+.ns-memory-tag {
+  flex-shrink: 0;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--ttce-primary-bg);
+  color: var(--ttce-primary-text);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.ns-memory-preview {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--ttce-text-muted);
+}
+
+.ns-memory-clear {
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ttce-text-muted);
+  font-size: 12px;
+  cursor: pointer;
 }
 
 .ns-chapter-select {

@@ -1,8 +1,10 @@
 import type { HostClient } from '../../host/client';
 import {
     normalizeNovel,
+    normalizeNovelMemory,
     summarizeNovel,
     type NovelBook,
+    type NovelMemory,
     type NovelSummary,
 } from './model';
 import { DEFAULT_SYSTEM_PROMPT } from './prompt';
@@ -10,11 +12,12 @@ import { DEFAULT_SYSTEM_PROMPT } from './prompt';
 export const STORE_NAMESPACE = 'novel-spice';
 const META_TABLE = 'meta';
 const NOVEL_TABLE = 'novels';
+const MEMORY_TABLE = 'memory';
 const INDEX_KEY = 'index';
 const SETTINGS_KEY = 'settings';
 
 export const BACKUP_FORMAT = 'novel-spice-backup';
-export const BACKUP_VERSION = 1;
+export const BACKUP_VERSION = 2;
 
 export interface NovelSpiceSettings {
     contextBefore: number;
@@ -40,11 +43,13 @@ export interface NovelBackup {
     exportedAt: number;
     settings: NovelSpiceSettings;
     novels: NovelBook[];
+    memories: NovelMemory[];
 }
 
 export interface ImportResult {
     novels: NovelBook[];
     settings: NovelSpiceSettings | null;
+    memories: NovelMemory[];
 }
 
 export interface NovelStore {
@@ -52,6 +57,9 @@ export interface NovelStore {
     loadNovel(id: string): Promise<NovelBook | null>;
     saveNovel(novel: NovelBook): Promise<NovelSummary>;
     deleteNovel(id: string): Promise<void>;
+    loadMemory(bookId: string): Promise<NovelMemory | null>;
+    saveMemory(memory: NovelMemory): Promise<void>;
+    deleteMemory(bookId: string): Promise<void>;
     loadSettings(): Promise<NovelSpiceSettings>;
     saveSettings(settings: NovelSpiceSettings): Promise<void>;
     exportBackup(): Promise<NovelBackup>;
@@ -175,6 +183,16 @@ export function createNovelStore(host: Pick<HostClient, 'getExtensionStore'>): N
         return normalizeNovel(result.value);
     };
 
+    const loadMemoryRaw = async (bookId: string): Promise<NovelMemory | null> => {
+        const result = await store.tryGetJson({
+            namespace,
+            table: MEMORY_TABLE,
+            key: bookId,
+        });
+
+        return result.found ? normalizeNovelMemory(result.value, bookId) : null;
+    };
+
     const upsertSummaryRaw = async (summary: NovelSummary): Promise<void> => {
         const index = await readIndexRaw();
         const next = index.filter((entry) => entry.id !== summary.id);
@@ -204,8 +222,28 @@ export function createNovelStore(host: Pick<HostClient, 'getExtensionStore'>): N
 
         deleteNovel: (id) => serial(async () => {
             await store.deleteJson({ namespace, table: NOVEL_TABLE, key: id });
+            await store.deleteJson({ namespace, table: MEMORY_TABLE, key: id });
             const index = await readIndexRaw();
             await writeIndexRaw(index.filter((entry) => entry.id !== id));
+        }),
+
+        loadMemory: (bookId) => serial(() => loadMemoryRaw(bookId)),
+
+        saveMemory: (memory) => serial(async () => {
+            const normalized = normalizeNovelMemory(memory, memory.bookId);
+            if (!normalized) {
+                throw new Error('阅读记忆数据无效，无法保存。');
+            }
+            await store.setJson({
+                namespace,
+                table: MEMORY_TABLE,
+                key: normalized.bookId,
+                value: normalized,
+            });
+        }),
+
+        deleteMemory: (bookId) => serial(async () => {
+            await store.deleteJson({ namespace, table: MEMORY_TABLE, key: bookId });
         }),
 
         loadSettings: () => serial(async () => {
@@ -229,11 +267,16 @@ export function createNovelStore(host: Pick<HostClient, 'getExtensionStore'>): N
         exportBackup: () => serial(async () => {
             const index = await readIndexRaw();
             const novels: NovelBook[] = [];
+            const memories: NovelMemory[] = [];
 
             for (const entry of index) {
                 const novel = await loadNovelRaw(entry.id);
                 if (novel) {
                     novels.push(novel);
+                }
+                const memory = await loadMemoryRaw(entry.id);
+                if (memory) {
+                    memories.push(memory);
                 }
             }
 
@@ -249,6 +292,7 @@ export function createNovelStore(host: Pick<HostClient, 'getExtensionStore'>): N
                 exportedAt: Date.now(),
                 settings: normalizeSettings(settingsResult.found ? settingsResult.value : null),
                 novels,
+                memories,
             };
         }),
 
@@ -291,6 +335,32 @@ export function createNovelStore(host: Pick<HostClient, 'getExtensionStore'>): N
             }
             await writeIndexRaw(nextIndex);
 
+            const rawMemories = Array.isArray(raw.memories) ? raw.memories : [];
+            const memoryById = new Map<string, NovelMemory>();
+            for (const entry of rawMemories) {
+                const memory = normalizeNovelMemory(entry);
+                if (memory && importedIds.has(memory.bookId)) {
+                    memoryById.set(memory.bookId, memory);
+                }
+            }
+            for (const novel of novels) {
+                const memory = memoryById.get(novel.id);
+                if (memory) {
+                    await store.setJson({
+                        namespace,
+                        table: MEMORY_TABLE,
+                        key: novel.id,
+                        value: memory,
+                    });
+                } else {
+                    await store.deleteJson({
+                        namespace,
+                        table: MEMORY_TABLE,
+                        key: novel.id,
+                    });
+                }
+            }
+
             let settings: NovelSpiceSettings | null = null;
             if (raw.settings !== undefined) {
                 settings = normalizeSettings(raw.settings);
@@ -302,7 +372,7 @@ export function createNovelStore(host: Pick<HostClient, 'getExtensionStore'>): N
                 });
             }
 
-            return { novels, settings };
+            return { novels, settings, memories: [...memoryById.values()] };
         }),
     };
 }

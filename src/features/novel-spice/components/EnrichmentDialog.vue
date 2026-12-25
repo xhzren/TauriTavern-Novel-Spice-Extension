@@ -40,7 +40,7 @@ function requestClose() {
 
 function discardAndClose() {
     closeConfirm.value = false;
-    props.controller.closeDialog();
+    props.controller.discardDialog();
 }
 
 async function generateFresh() {

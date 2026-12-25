@@ -1,16 +1,20 @@
-import { reactive } from 'vue';
+import { reactive, watch } from 'vue';
 import type { CreatorRuntimeContext } from '../../app/context';
 import type { CreatorFeatureController } from '../types';
 import {
     buildNovelExportText,
     clampAnchor,
     createId,
+    createNovelMemory,
     createNovelFromText,
     extractInsertionContext,
+    MAX_DIALOG_HISTORY,
     nextInsertionOrder,
     type Insertion,
     type NovelBook,
     type NovelChapter,
+    type NovelDialogMemory,
+    type NovelMemory,
     type NovelSummary,
 } from './model';
 import { buildEnrichmentPrompt, cleanAiOutput } from './prompt';
@@ -76,6 +80,13 @@ export interface NovelSpiceState {
     activeNovel: NovelBook | null;
     activeChapterId: string | null;
     view: 'shelf' | 'reader';
+    /** 当前打开小说的阅读/加料记忆。 */
+    memory: NovelMemory | null;
+    /** 阅读器需要恢复到的滚动比例与顶部段落的原文字符偏移。 */
+    pendingScrollRatio: number;
+    pendingScrollAnchor: number | null;
+    /** 每次需要阅读器重新应用滚动位置时递增。 */
+    scrollRestoreToken: number;
     settings: NovelSpiceSettings;
     settingsDraft: NovelSpiceSettings | null;
     dialog: EnrichmentDialogState | null;
@@ -103,10 +114,14 @@ export interface NovelSpiceFeatureController extends CreatorFeatureController {
     // 阅读器
     selectChapter(chapterId: string): void;
     goAdjacentChapter(delta: number): void;
+    updateReaderScroll(ratio: number, anchor: number | null): void;
     // 加料
     openCreateDialog(chapterId: string, anchor: number, selectedText?: string): void;
     openEditDialog(insertionId: string): void;
     closeDialog(): void;
+    discardDialog(): void;
+    resumeRememberedDialog(): void;
+    clearRememberedDialog(): void;
     appendInstruction(text: string): void;
     startManualDraft(): void;
     generate(kind: 'fresh' | 'optimize'): Promise<void>;
@@ -148,6 +163,10 @@ export function createNovelSpiceController(context: CreatorRuntimeContext): Nove
         activeNovel: null,
         activeChapterId: null,
         view: 'shelf',
+        memory: null,
+        pendingScrollRatio: 0,
+        pendingScrollAnchor: null,
+        scrollRestoreToken: 0,
         settings: { ...DEFAULT_SETTINGS },
         settingsDraft: null,
         dialog: null,
@@ -223,6 +242,106 @@ export function createNovelSpiceController(context: CreatorRuntimeContext): Nove
         return chapter.insertions.find((insertion) => insertion.id === dialog.target.insertionId) ?? null;
     };
 
+    let memoryPersistTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const ensureMemory = (bookId: string): NovelMemory => {
+        if (state.memory && state.memory.bookId === bookId) {
+            return state.memory;
+        }
+        state.memory = createNovelMemory(bookId);
+        return state.memory;
+    };
+
+    const persistMemoryNow = async (): Promise<void> => {
+        if (memoryPersistTimer) {
+            clearTimeout(memoryPersistTimer);
+            memoryPersistTimer = null;
+        }
+        const memory = state.memory;
+        if (!memory) {
+            return;
+        }
+        const plain = JSON.parse(JSON.stringify(memory)) as NovelMemory;
+        try {
+            await ensureStore().saveMemory(plain);
+        } catch (error) {
+            console.warn('[小说加料器] 保存记忆缓存失败', error);
+        }
+    };
+
+    const scheduleMemoryPersist = (delay = 350) => {
+        if (memoryPersistTimer) {
+            clearTimeout(memoryPersistTimer);
+        }
+        memoryPersistTimer = setTimeout(() => {
+            memoryPersistTimer = null;
+            void persistMemoryNow();
+        }, delay);
+    };
+
+    const flushMemoryPersist = async (): Promise<void> => {
+        await persistMemoryNow();
+    };
+
+    const cancelMemoryPersist = () => {
+        if (memoryPersistTimer) {
+            clearTimeout(memoryPersistTimer);
+            memoryPersistTimer = null;
+        }
+    };
+
+    const captureDialogMemory = (dialog: EnrichmentDialogState | null): void => {
+        const novel = state.activeNovel;
+        if (!dialog || !novel) {
+            return;
+        }
+        const memory = ensureMemory(novel.id);
+        memory.dialog = {
+            chapterId: dialog.target.chapterId,
+            anchor: dialog.target.anchor,
+            insertionId: dialog.target.insertionId ?? null,
+            selectedText: dialog.target.selectedText ?? '',
+            instruction: dialog.instruction,
+            feedback: dialog.feedback,
+            draft: dialog.draft,
+            draftHistory: dialog.draftHistory.slice(-MAX_DIALOG_HISTORY),
+            rounds: dialog.rounds,
+            manual: dialog.manual,
+        };
+        memory.updatedAt = Date.now();
+    };
+
+    const getMatchedDialogMemory = (
+        chapterId: string,
+        anchor: number,
+        insertionId: string | null,
+    ): NovelDialogMemory | null => {
+        const memory = state.memory?.dialog;
+        if (!memory || memory.chapterId !== chapterId || memory.insertionId !== insertionId) {
+            return null;
+        }
+        if (insertionId === null && memory.anchor !== anchor) {
+            return null;
+        }
+        return memory;
+    };
+
+    const rememberChapterStart = (chapterId: string): void => {
+        const novel = state.activeNovel;
+        if (!novel) {
+            return;
+        }
+        const memory = ensureMemory(novel.id);
+        memory.lastChapterId = chapterId;
+        memory.scrollRatio = 0;
+        memory.scrollAnchor = null;
+        memory.updatedAt = Date.now();
+        state.pendingScrollRatio = 0;
+        state.pendingScrollAnchor = null;
+        state.scrollRestoreToken += 1;
+        scheduleMemoryPersist(200);
+    };
+
     const buildContextPreview = (
         chapter: NovelChapter,
         anchor: number,
@@ -260,16 +379,163 @@ export function createNovelSpiceController(context: CreatorRuntimeContext): Nove
         return summary;
     };
 
-    const openNovelInternal = (novel: NovelBook, chapterId?: string) => {
+    const openNovelInternal = (
+        novel: NovelBook,
+        memory?: NovelMemory | null,
+        chapterId?: string,
+    ) => {
+        state.dialog = null;
+        const loadedMemory = memory ?? createNovelMemory(novel.id);
+        loadedMemory.bookId = novel.id;
+
+        const hasChapter = (id: string | null | undefined): id is string => (
+            typeof id === 'string' && novel.chapters.some((chapter) => chapter.id === id)
+        );
+        const requestedChapter = hasChapter(chapterId) ? chapterId : null;
+        const rememberedChapter = hasChapter(loadedMemory.lastChapterId) ? loadedMemory.lastChapterId : null;
+        const resolvedChapter = requestedChapter ?? rememberedChapter ?? novel.chapters[0]?.id ?? null;
+        const restoringPosition = resolvedChapter !== null && resolvedChapter === rememberedChapter;
+
         state.activeNovel = novel;
         state.view = 'reader';
-        const exists = chapterId && novel.chapters.some((chapter) => chapter.id === chapterId);
-        state.activeChapterId = exists ? chapterId! : (novel.chapters[0]?.id ?? null);
+        state.activeChapterId = resolvedChapter;
+        state.memory = loadedMemory;
+        state.pendingScrollRatio = restoringPosition ? loadedMemory.scrollRatio : 0;
+        state.pendingScrollAnchor = restoringPosition ? loadedMemory.scrollAnchor : null;
+        state.scrollRestoreToken += 1;
+
+        if (!restoringPosition) {
+            loadedMemory.lastChapterId = resolvedChapter;
+            loadedMemory.scrollRatio = 0;
+            loadedMemory.scrollAnchor = null;
+            loadedMemory.updatedAt = Date.now();
+        }
+        scheduleMemoryPersist(200);
     };
+
+    watch(
+        () => state.dialog,
+        (dialog) => {
+            if (!dialog) {
+                return;
+            }
+            captureDialogMemory(dialog);
+            scheduleMemoryPersist(350);
+        },
+        { deep: true },
+    );
 
     const loadNovelById = async (id: string): Promise<NovelBook | null> => (
         state.activeNovel?.id === id ? state.activeNovel : ensureStore().loadNovel(id)
     );
+
+    const openCreateDialogInternal = (chapterId: string, anchor: number, selectedText?: string): void => {
+        const chapter = state.activeNovel?.chapters.find((entry) => entry.id === chapterId);
+        if (!chapter) {
+            return;
+        }
+
+        const safeAnchor = clampAnchor(anchor, chapter.text.length);
+        const restored = getMatchedDialogMemory(chapterId, safeAnchor, null);
+        const order = nextInsertionOrder(chapter);
+        state.dialog = {
+            target: {
+                chapterId,
+                anchor: safeAnchor,
+                selectedText: (selectedText?.trim() || restored?.selectedText.trim()) || undefined,
+            },
+            instruction: restored?.instruction ?? '',
+            feedback: restored?.feedback ?? '',
+            draft: restored?.draft ?? '',
+            originalDraft: '',
+            draftHistory: restored ? restored.draftHistory.slice() : [],
+            rounds: restored?.rounds ?? 0,
+            isGenerating: false,
+            manual: restored?.manual ?? false,
+            error: null,
+            context: buildContextPreview(chapter, safeAnchor, order),
+        };
+        captureDialogMemory(state.dialog);
+        scheduleMemoryPersist(150);
+    };
+
+    const openEditDialogInternal = (insertionId: string): void => {
+        const chapter = getActiveChapter();
+        if (!chapter) {
+            return;
+        }
+        const insertion = chapter.insertions.find((entry) => entry.id === insertionId);
+        if (!insertion) {
+            return;
+        }
+
+        const restored = getMatchedDialogMemory(chapter.id, insertion.anchor, insertion.id);
+        state.dialog = {
+            target: {
+                chapterId: chapter.id,
+                anchor: insertion.anchor,
+                insertionId: insertion.id,
+            },
+            instruction: restored?.instruction ?? '',
+            feedback: restored?.feedback ?? '',
+            draft: restored ? restored.draft : insertion.content,
+            originalDraft: insertion.content,
+            draftHistory: restored ? restored.draftHistory.slice() : [],
+            rounds: restored?.rounds ?? 0,
+            isGenerating: false,
+            manual: restored?.manual ?? false,
+            error: null,
+            context: buildContextPreview(chapter, insertion.anchor, insertion.order, insertion.id),
+        };
+        captureDialogMemory(state.dialog);
+        scheduleMemoryPersist(150);
+    };
+
+    const clearRememberedDialogInternal = (): void => {
+        if (!state.memory?.dialog) {
+            return;
+        }
+        state.memory.dialog = null;
+        state.memory.updatedAt = Date.now();
+        scheduleMemoryPersist(150);
+    };
+
+    const resumeRememberedDialogInternal = (): void => {
+        const novel = state.activeNovel;
+        const remembered = state.memory?.dialog;
+        if (!novel || !remembered) {
+            return;
+        }
+
+        const chapter = novel.chapters.find((entry) => entry.id === remembered.chapterId);
+        if (!chapter) {
+            clearRememberedDialogInternal();
+            pushToast('上次加料所在的章节已不存在。', 'error');
+            return;
+        }
+
+        if (state.activeChapterId !== chapter.id) {
+            state.activeChapterId = chapter.id;
+            rememberChapterStart(chapter.id);
+        }
+
+        if (remembered.insertionId) {
+            const insertion = chapter.insertions.find((entry) => entry.id === remembered.insertionId);
+            if (!insertion) {
+                clearRememberedDialogInternal();
+                pushToast('上次编辑的加料已被删除。', 'error');
+                return;
+            }
+            openEditDialogInternal(insertion.id);
+            return;
+        }
+
+        openCreateDialogInternal(
+            chapter.id,
+            clampAnchor(remembered.anchor, chapter.text.length),
+            remembered.selectedText || undefined,
+        );
+    };
 
     return {
         state,
@@ -294,6 +560,10 @@ export function createNovelSpiceController(context: CreatorRuntimeContext): Nove
         },
 
         async deactivate() {
+            if (state.dialog) {
+                captureDialogMemory(state.dialog);
+            }
+            await flushMemoryPersist();
             clearToast();
             state.dialog = null;
             state.settingsDraft = null;
@@ -316,7 +586,7 @@ export function createNovelSpiceController(context: CreatorRuntimeContext): Nove
                 const summary = await ensureStore().saveNovel(novel);
                 state.novels = [summary, ...state.novels.filter((entry) => entry.id !== summary.id)]
                     .sort((left, right) => right.updatedAt - left.updatedAt);
-                openNovelInternal(novel);
+                openNovelInternal(novel, createNovelMemory(novel.id));
                 const totalChars = summary.wordCount.toLocaleString('zh-CN');
                 pushToast(`已导入《${novel.title}》：${novel.chapters.length} 章，约 ${totalChars} 字（${decoded.encoding.toUpperCase()}）`, 'success');
             });
@@ -324,17 +594,28 @@ export function createNovelSpiceController(context: CreatorRuntimeContext): Nove
 
         async openNovel(id) {
             await runBusy('正在打开小说…', async () => {
+                await flushMemoryPersist();
                 const novel = await ensureStore().loadNovel(id);
                 if (!novel) {
                     throw new Error('没有找到这本小说，可能已被删除。');
                 }
-                openNovelInternal(novel);
+                const memory = await ensureStore().loadMemory(id);
+                openNovelInternal(novel, memory);
             });
         },
 
         closeNovel() {
+            if (state.dialog) {
+                captureDialogMemory(state.dialog);
+            }
+            void flushMemoryPersist();
+            state.dialog = null;
             state.activeNovel = null;
             state.activeChapterId = null;
+            state.memory = null;
+            state.pendingScrollRatio = 0;
+            state.pendingScrollAnchor = null;
+            state.scrollRestoreToken += 1;
             state.view = 'shelf';
         },
 
@@ -353,11 +634,19 @@ export function createNovelSpiceController(context: CreatorRuntimeContext): Nove
                 return;
             }
             await runBusy('正在删除…', async () => {
+                if (state.activeNovel?.id === target.id) {
+                    cancelMemoryPersist();
+                }
                 await ensureStore().deleteNovel(target.id);
                 state.novels = state.novels.filter((entry) => entry.id !== target.id);
                 if (state.activeNovel?.id === target.id) {
+                    state.dialog = null;
                     state.activeNovel = null;
                     state.activeChapterId = null;
+                    state.memory = null;
+                    state.pendingScrollRatio = 0;
+                    state.pendingScrollAnchor = null;
+                    state.scrollRestoreToken += 1;
                     state.view = 'shelf';
                 }
                 state.pendingDeleteNovel = null;
@@ -387,7 +676,7 @@ export function createNovelSpiceController(context: CreatorRuntimeContext): Nove
                 const json = JSON.stringify(backup, null, 2);
                 const fileName = `novel-spice-backup-${formatFileTimestamp()}.json`;
                 downloadTextFile(fileName, json, 'application/json;charset=utf-8');
-                pushToast(`已导出 ${backup.novels.length} 本小说与设置的备份`, 'success');
+                pushToast(`已导出 ${backup.novels.length} 本小说、${backup.memories.length} 条记忆与设置`, 'success');
             });
         },
 
@@ -428,6 +717,7 @@ export function createNovelSpiceController(context: CreatorRuntimeContext): Nove
                 return;
             }
             await runBusy('正在导入备份…', async () => {
+                await flushMemoryPersist();
                 const result = await ensureStore().importBackup(pending.payload);
                 if (result.settings) {
                     state.settings = { ...result.settings };
@@ -438,7 +728,8 @@ export function createNovelSpiceController(context: CreatorRuntimeContext): Nove
                 if (state.activeNovel) {
                     const importedActive = result.novels.find((novel) => novel.id === state.activeNovel?.id);
                     if (importedActive) {
-                        openNovelInternal(importedActive, state.activeChapterId ?? undefined);
+                        const memory = await ensureStore().loadMemory(importedActive.id);
+                        openNovelInternal(importedActive, memory);
                     }
                 }
 
@@ -450,9 +741,14 @@ export function createNovelSpiceController(context: CreatorRuntimeContext): Nove
             if (!state.activeNovel) {
                 return;
             }
-            if (state.activeNovel.chapters.some((chapter) => chapter.id === chapterId)) {
-                state.activeChapterId = chapterId;
+            if (!state.activeNovel.chapters.some((chapter) => chapter.id === chapterId)) {
+                return;
             }
+            if (state.activeChapterId === chapterId) {
+                return;
+            }
+            state.activeChapterId = chapterId;
+            rememberChapterStart(chapterId);
         },
 
         goAdjacentChapter(delta) {
@@ -466,69 +762,57 @@ export function createNovelSpiceController(context: CreatorRuntimeContext): Nove
             }
             const nextIndex = Math.max(0, Math.min(novel.chapters.length - 1, currentIndex + delta));
             const next = novel.chapters[nextIndex];
-            if (next) {
+            if (next && next.id !== state.activeChapterId) {
                 state.activeChapterId = next.id;
+                rememberChapterStart(next.id);
             }
         },
 
-        openCreateDialog(chapterId, anchor, selectedText) {
-            const chapter = state.activeNovel?.chapters.find((entry) => entry.id === chapterId);
-            if (!chapter) {
-                return;
-            }
-
-            const safeAnchor = clampAnchor(anchor, chapter.text.length);
-            const order = nextInsertionOrder(chapter);
-            state.dialog = {
-                target: {
-                    chapterId,
-                    anchor: safeAnchor,
-                    selectedText: selectedText?.trim() || undefined,
-                },
-                instruction: '',
-                feedback: '',
-                draft: '',
-                originalDraft: '',
-                draftHistory: [],
-                rounds: 0,
-                isGenerating: false,
-                manual: false,
-                error: null,
-                context: buildContextPreview(chapter, safeAnchor, order),
-            };
-        },
-
-        openEditDialog(insertionId) {
+        updateReaderScroll(ratio, anchor) {
+            const novel = state.activeNovel;
             const chapter = getActiveChapter();
-            if (!chapter) {
+            if (!novel || !chapter) {
                 return;
             }
-            const insertion = chapter.insertions.find((entry) => entry.id === insertionId);
-            if (!insertion) {
+            const memory = ensureMemory(novel.id);
+            const clampedRatio = Number.isFinite(ratio) ? Math.max(0, Math.min(1, ratio)) : 0;
+            const nextAnchor = typeof anchor === 'number' && Number.isFinite(anchor) && anchor >= 0
+                ? Math.floor(anchor)
+                : null;
+            if (
+                memory.lastChapterId === chapter.id
+                && Math.abs(memory.scrollRatio - clampedRatio) < 0.0005
+                && memory.scrollAnchor === nextAnchor
+            ) {
                 return;
             }
-            state.dialog = {
-                target: {
-                    chapterId: chapter.id,
-                    anchor: insertion.anchor,
-                    insertionId: insertion.id,
-                },
-                instruction: '',
-                feedback: '',
-                draft: insertion.content,
-                originalDraft: insertion.content,
-                draftHistory: [],
-                rounds: 0,
-                isGenerating: false,
-                manual: false,
-                error: null,
-                context: buildContextPreview(chapter, insertion.anchor, insertion.order, insertion.id),
-            };
+            memory.lastChapterId = chapter.id;
+            memory.scrollRatio = Math.round(clampedRatio * 10000) / 10000;
+            memory.scrollAnchor = nextAnchor;
+            memory.updatedAt = Date.now();
+            state.pendingScrollRatio = memory.scrollRatio;
+            state.pendingScrollAnchor = memory.scrollAnchor;
+            scheduleMemoryPersist(350);
         },
+
+        openCreateDialog: openCreateDialogInternal,
+        openEditDialog: openEditDialogInternal,
 
         closeDialog() {
+            if (state.dialog) {
+                captureDialogMemory(state.dialog);
+                scheduleMemoryPersist(150);
+            }
             state.dialog = null;
         },
+
+        discardDialog() {
+            state.dialog = null;
+            clearRememberedDialogInternal();
+        },
+
+        resumeRememberedDialog: resumeRememberedDialogInternal,
+        clearRememberedDialog: clearRememberedDialogInternal,
 
         appendInstruction(text) {
             const dialog = state.dialog;
@@ -650,6 +934,8 @@ export function createNovelSpiceController(context: CreatorRuntimeContext): Nove
             if (state.busyLabel) {
                 return;
             }
+            captureDialogMemory(dialog);
+            scheduleMemoryPersist(150);
             state.busyLabel = '正在保存…';
             const editingId = dialog.target.insertionId;
             const editingInsertion = getDialogInsertion();
@@ -709,6 +995,11 @@ export function createNovelSpiceController(context: CreatorRuntimeContext): Nove
             try {
                 chapter.insertions = chapter.insertions.filter((entry) => entry.id !== insertion.id);
                 await persistActiveNovel();
+                if (state.memory?.dialog) {
+                    state.memory.dialog = null;
+                    state.memory.updatedAt = Date.now();
+                    scheduleMemoryPersist(150);
+                }
                 state.dialog = null;
                 pushToast('已删除这条加料', 'success');
             } catch (error) {
