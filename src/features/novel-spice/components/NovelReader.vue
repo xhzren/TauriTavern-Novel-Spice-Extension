@@ -249,6 +249,12 @@ const articleRef = ref<HTMLElement | null>(null);
 const scrollRef = ref<HTMLElement | null>(null);
 const pendingSelection = ref<{ anchor: number; text: string } | null>(null);
 const directoryOpen = ref(false);
+const addAnchorChoice = ref<{
+    chapterId: string;
+    snippet: string;
+    beforeAnchor: number;
+    afterAnchor: number;
+} | null>(null);
 const settingsOpen = ref(false);
 const toolsVisible = ref(false);
 const chromeVisible = ref(true);
@@ -271,12 +277,14 @@ function isChapterEmpty(): boolean {
 
 function openDirectory() {
     chromeVisible.value = true;
+    addAnchorChoice.value = null;
     settingsOpen.value = false;
     directoryOpen.value = true;
 }
 
 function openReaderSettings() {
     chromeVisible.value = true;
+    addAnchorChoice.value = null;
     directoryOpen.value = false;
     settingsOpen.value = true;
 }
@@ -285,6 +293,7 @@ function toggleTools() {
     toolsVisible.value = !toolsVisible.value;
     if (!toolsVisible.value) {
         pendingSelection.value = null;
+        addAnchorChoice.value = null;
     }
 }
 
@@ -292,6 +301,7 @@ function jumpToChapter(chapterId: string) {
     directoryOpen.value = false;
     chromeVisible.value = true;
     pendingSelection.value = null;
+    addAnchorChoice.value = null;
     if (chapter.value?.id === chapterId) {
         return;
     }
@@ -344,6 +354,35 @@ function openAtAnchor(anchor: number) {
     }
     pendingSelection.value = null;
     props.controller.openCreateDialog(current.id, anchor);
+}
+
+function openAddPositionChoice(block: { text: string; origStart: number; anchorAfter: number }) {
+    const current = chapter.value;
+    if (!current) {
+        return;
+    }
+    const singleLine = block.text.replace(/\s+/g, ' ').trim();
+    addAnchorChoice.value = {
+        chapterId: current.id,
+        snippet: singleLine.length > 80 ? `${singleLine.slice(0, 80)}…` : singleLine,
+        beforeAnchor: block.origStart,
+        afterAnchor: block.anchorAfter,
+    };
+    pendingSelection.value = null;
+}
+
+function cancelAddChoice() {
+    addAnchorChoice.value = null;
+}
+
+function chooseAddPosition(position: 'above' | 'below') {
+    const choice = addAnchorChoice.value;
+    const current = chapter.value;
+    addAnchorChoice.value = null;
+    if (!choice || !current || current.id !== choice.chapterId) {
+        return;
+    }
+    openAtAnchor(position === 'above' ? choice.beforeAnchor : choice.afterAnchor);
 }
 
 function openFromSelection() {
@@ -537,6 +576,7 @@ watch(
         }
         directoryOpen.value = false;
         settingsOpen.value = false;
+        addAnchorChoice.value = null;
         toolsVisible.value = false;
         chromeVisible.value = true;
         lastScrollTop = 0;
@@ -612,7 +652,7 @@ function selectionPreview(text: string): string {
           </div>
 
           <div v-if="toolsVisible" class="ns-tools-hint">
-            <span>点段落右侧的「＋」选择加料位置；长按或拖选文字可对选中处加料。点已有加料块可再次编辑。</span>
+            <span>点段落右侧的「＋」可选择加到这段文字的上方或下方；长按或拖选文字可对选中处加料。点已有加料块可再次编辑。</span>
             <button class="ns-start-add-btn" @click="openAtAnchor(0)">开头加料</button>
           </div>
 
@@ -626,9 +666,9 @@ function selectionPreview(text: string): string {
               <button
                 v-show="toolsVisible"
                 class="ns-inline-plus"
-                title="在此处加料"
-                aria-label="在此处加料"
-                @click="openAtAnchor(block.anchorAfter)"
+                title="选择加料位置"
+                aria-label="选择加料位置"
+                @click="openAddPositionChoice(block)"
               >＋加料</button>
             </div>
 
@@ -890,6 +930,45 @@ function selectionPreview(text: string): string {
               <button class="ns-reset-btn" @click="resetReaderPrefs">恢复默认</button>
               <button class="ns-done-btn" @click="settingsOpen = false">完成</button>
             </footer>
+          </section>
+        </div>
+      </Transition>
+
+      <Transition name="ns-sheet">
+        <div v-if="addAnchorChoice" class="ns-sheet-backdrop" @click.self="cancelAddChoice">
+          <section class="ns-sheet ns-add-choice" role="dialog" aria-label="选择加料位置">
+            <header class="ns-sheet-head">
+              <div>
+                <h3>在哪里加料？</h3>
+                <p class="ns-sheet-sub">选择插入到这段文字的上方还是下方</p>
+              </div>
+              <button class="ns-sheet-close" aria-label="关闭位置选择" @click="cancelAddChoice">✕</button>
+            </header>
+            <div class="ns-add-choice-body">
+              <p class="ns-add-choice-quote">{{ addAnchorChoice.snippet }}</p>
+              <button class="ns-add-choice-btn" @click="chooseAddPosition('above')">
+                <span class="ns-add-choice-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="18" height="18">
+                    <path d="M12 19V5M6 11l6-6 6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+                  </svg>
+                </span>
+                <span class="ns-add-choice-copy">
+                  <span class="ns-add-choice-title">在文本上方加料</span>
+                  <span class="ns-add-choice-desc">插入到这段文字的上面</span>
+                </span>
+              </button>
+              <button class="ns-add-choice-btn" @click="chooseAddPosition('below')">
+                <span class="ns-add-choice-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="18" height="18">
+                    <path d="M12 5v14M6 13l6 6 6-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+                  </svg>
+                </span>
+                <span class="ns-add-choice-copy">
+                  <span class="ns-add-choice-title">在文本下方加料</span>
+                  <span class="ns-add-choice-desc">插入到这段文字的下面</span>
+                </span>
+              </button>
+            </div>
           </section>
         </div>
       </Transition>
@@ -1671,6 +1750,86 @@ function selectionPreview(text: string): string {
 
 .ns-reader-settings {
   max-height: 88%;
+}
+
+.ns-add-choice {
+  max-height: 78%;
+}
+
+.ns-add-choice-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 2px 20px calc(18px + var(--ttce-safe-inset-bottom, 0px));
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.ns-add-choice-quote {
+  margin: 0 0 2px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--ns-paper-soft);
+  color: var(--ns-ink);
+  font-family: var(--ns-font-family);
+  font-size: 13px;
+  line-height: 1.65;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.ns-add-choice-btn {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 60px;
+  padding: 10px 14px;
+  border: 1px solid var(--ns-hairline);
+  border-radius: 16px;
+  background: transparent;
+  color: var(--ns-ink);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.ns-add-choice-btn:active {
+  background: var(--ns-paper-soft);
+}
+
+.ns-add-choice-icon {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--ns-accent-soft);
+  color: var(--ns-accent);
+}
+
+.ns-add-choice-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ns-add-choice-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ns-ink);
+}
+
+.ns-add-choice-desc {
+  font-size: 11.5px;
+  color: var(--ns-muted);
 }
 
 .ns-settings-body {
