@@ -1,0 +1,164 @@
+# 小说加料器（TauriTavern 扩展）
+
+给 [TauriTavern](https://github.com/Darkatse/TauriTavern)（tt酒馆）用的第三方扩展：上传小说，逐章阅读，在任意位置调用酒馆当前配置的 AI 模型给小说「加料」，多轮优化后插入原位，并保存在本机。
+
+基于 [TauriTavern-Creator-Extension](https://github.com/Darkatse/TauriTavern-Creator-Extension) 模板构建，使用 Vue 3 + Vite。
+
+## 功能
+
+- **导入小说**：支持 TXT / Markdown 纯文本，自动识别 UTF-8 / UTF-16 / GB18030 / Big5 编码。
+- **章节管理**：按「第 X 章 / Chapter N / 序章 / 番外」等标题自动分章；没有标题时按 6000 字自动切分；超长章节（>30000 字）自动再切分。
+- **逐章阅读**：章节目录下拉、上一章 / 下一章、字数和加料数量统计。
+- **任意位置加料**：
+  - 每个段落末尾有「＋加料」按钮，直接把加料锚定在该段之后；
+  - 长按 / 拖选正文文字后，点底部浮条「对所选文字加料」，以选区结束位置作为插入点，并把选中的原文片段一起发给 AI 参考。
+- **AI 生成与多轮优化**：
+  - 弹窗里填写加料要求（可点快捷指令），调用酒馆当前模型连接（`SillyTavern.getContext().generateRaw`），不污染当前聊天；
+  - 结果直接显示在可编辑文本框中，可以先手动修改，也可以写「优化方向」让 AI 继续优化 / 重新生成 / 撤销上一步；
+  - 也可以不调用 AI，直接手动填写正文。
+- **原位插入**：确认后插入到打开弹窗时的锚点处；点已有的加料块可以再次编辑、优化或删除。原文永远不会被改写，删除加料即可恢复原样。
+- **本地保存**：小说、加料、设置都保存在 TauriTavern 扩展持久化存储（`api.extension.store`，位于酒馆数据目录 `_tauritavern/extension-store/novel-spice/`）。
+- **导入导出**：
+  - 整本小说导出为 TXT（可选把加料用【加料开始】/【加料结束】标记）；
+  - 插件数据导出为 JSON 备份（包含全部小说、加料与设置），可再导入恢复；导入时同一本小说 ID 会覆盖，其余保留。
+- **设置**：上下文前文 / 后文长度、回复长度上限（tokens，0 为模型默认）、系统提示词、导出时是否标记加料。悬浮球 / 日夜主题 / 自定义图标等外壳设置仍沿用模板能力。
+
+## 环境要求
+
+- TauriTavern 2.0.0 及以上（依赖扩展持久化存储 `api.extension.store` 与 `SillyTavern.getContext().generateRaw`）。
+- 在酒馆里已经配置好可用的文本生成 API（OpenAI 兼容、Claude、Gemini、本地文本补全等均可，只要能通过酒馆发消息）。
+- 最低客户端版本写在 `manifest.json` 的 `minimum_client_version`。
+
+## 安装
+
+扩展的 `manifest.json` 必须在扩展目录根部，`js`/`css` 指向已构建的 `dist/index.js` 与 `dist/style.css`。仓库内已包含构建产物 `dist/`，复制文件夹后无需再构建即可使用。
+
+### 方式一：直接放进扩展目录
+
+把整个项目文件夹（至少包含 `manifest.json` 和 `dist/`）改名为 `novel-spice-extension`，放到 TauriTavern 数据目录下：
+
+- 用户扩展：`<酒馆数据目录>/default-user/extensions/novel-spice-extension/`
+- 全局扩展：`<酒馆数据目录>/extensions/third-party/novel-spice-extension/`
+
+然后刷新酒馆页面或重启应用，在酒馆的「扩展设置」里找到「TauriTavern Creator Extension」抽屉，确认已勾选「小说加料器」。右下角会出现悬浮气泡，点开即可进入「小说书架」。
+
+### 方式二：Git 安装
+
+TauriTavern 只接受 `http(s)` Git 仓库地址安装第三方扩展。把本仓库（包含已提交的 `dist/`）推送到 GitHub / Gitee 等，然后在酒馆的扩展管理里用仓库地址安装即可（分支里必须带 `manifest.json` 和 `dist/`）。
+
+### 修改源码后
+
+```bash
+npm install
+npm run build     # vue-tsc 类型检查 + vite 构建到 dist/
+npm run test:logic  # 纯逻辑自测（章节解析、合并、存储、提示词）
+```
+
+构建完刷新酒馆页面（或在扩展管理里重新加载）即可。开发时也可以把仓库 clone 到扩展目录后直接 `npm run build`。
+
+## 使用说明
+
+1. 点右下角悬浮气泡打开「小说加料器」，进入「小说书架」。
+2. 点「＋ 导入小说」选择本地 TXT / MD 文件；自动分章后进入阅读器。
+3. 在阅读器切换章节。找到要加料的地方：
+   - 点该段落右侧的「＋加料」，插入点在该段之后；
+   - 或者长按 / 拖选一段文字，再点底部「对所选文字加料」，插入点在选择结束处，选中文字会作为参考一起发给 AI。
+4. 在弹窗中填写加料要求（也可点快捷标签拼接），点「调用酒馆 AI 生成加料」。
+5. AI 结果会显示在下方文本框中：
+   - 可以直接在文本框里手动修改；
+   - 也可以补充「优化方向」，点「让 AI 继续优化」，可反复多轮；
+   - 可以「重新生成」「撤销上一步」。
+6. 满意后点「插入到这里」（编辑已有加料时为「保存修改」）。阅读器中原位置会出现高亮的加料块，此后可随时点它继续编辑或删除。
+7. 书架页面提供：
+   - 「导出 TXT」：导出整本（含已插入的加料）；阅读器顶部也有导出按钮；
+   - 「导出数据」：导出包含全部小说和设置的 JSON 备份；
+   - 「导入数据」：选择备份 JSON，确认后导入；
+   - 「设置」：调整上下文长度、模型回复长度、系统提示词和导出标记。
+
+## 数据与备份
+
+- 小说与设置通过宿主 `api.extension.store` 落到本机数据目录：
+  - 索引：`data_root/_tauritavern/extension-store/novel-spice/kv/meta/index.json`
+  - 设置：`data_root/_tauritavern/extension-store/novel-spice/kv/meta/settings.json`
+  - 每本小说：`data_root/_tauritavern/extension-store/novel-spice/kv/novels/<novelId>.json`
+- 清理应用数据 / 更换数据目录会一起迁移这些文件；「导出数据」可用于手动备份或换设备迁移。
+- 备份 JSON 结构：
+
+```json
+{
+  "format": "novel-spice-backup",
+  "version": 1,
+  "exportedAt": 1798194878160,
+  "settings": { "contextBefore": 1200, "contextAfter": 600, "responseLength": 0, "systemPrompt": "...", "markInsertionsOnExport": false },
+  "novels": [ { "id": "novel-...", "title": "...", "chapters": [ { "id": "ch-...", "title": "...", "text": "...", "insertions": [ { "id": "ins-...", "anchor": 5, "order": 0, "content": "...", "createdAt": 1, "updatedAt": 1 } ] } ] } ]
+}
+```
+
+## 加料存储原理
+
+章节原文 `text` 始终保持不变；每条加料记录 `{ anchor, order, content }`：
+
+- `anchor` 是原文章节内的字符偏移（0 到 `text.length`），表示插在 `text[anchor]` 之前；
+- 同一位置可以有多条加料，由 `order` 决定先后；
+- 阅读、导出时按 `anchor + order` 把原文与加料合并；
+- 因此插入/修改/删除加料不需要重算其他加料的锚点，删掉加料就回到原文。
+
+## 分章规则
+
+- 行首匹配（忽略行首空格、Markdown `#` 标题前缀）：
+  - `第X章 / 第X节 / 第X回 / 第X卷 / 第X篇 / 第X集 / 第X部 / 第X幕 / 第X话`（支持阿拉伯数字和中文数字）
+  - `Chapter N` / `Chap. N` / `Ch. N`
+  - `序章 / 序言 / 楔子 / 引子 / 前言 / 尾声 / 终章 / 后记 / 番外 / 外传`
+- 若第一个章节标题前有 200 字以上的文字，会保留为「简介 / 序」；只是一行短书名时用作小说标题。
+- 没有匹配到任何章节标题时：按约 6000 字切成「第 N 部分」。
+- 单章超过 30000 字时继续切分并标注「（1/3）」。
+
+## 技术说明
+
+- 宿主能力只通过 `src/host/` 访问：
+  - `window.__TAURITAVERN__?.ready` / `__TAURITAVERN_MAIN_READY__` 等待宿主；
+  - `window.__TAURITAVERN__.api.layout` 订阅内容视口（宿主已扣除系统栏和停靠键盘）；
+  - `window.__TAURITAVERN__.api.extension.store` 持久化 JSON；
+  - `window.SillyTavern.getContext().generateRaw({ prompt, systemPrompt, responseLength, trimNames })` 调用酒馆当前模型，不经过角色卡 / 世界书，也不会写入任何聊天记录。
+- 下载文件使用 `<a download>` + `Blob URL`，TauriTavern 的下载桥会接管并弹出系统保存位置。
+- 插件是纯前端 ES module，打包为 `dist/index.js` + `dist/style.css`（Vue 3 已打进去，无外部运行时依赖）。
+- 测试脚本：
+  - `scripts/selftest.ts`：分章 / Markdown 标题 / 合并 / 锚点偏移 / 上下文 / 提示词 / 清洗；
+  - `scripts/selftest-storage.ts`：扩展存储读写、索引重建、备份导入导出；
+  - `scripts/ssr-check.mjs`：对所有界面状态做 SSR 渲染冒烟检查（需要 `@vitejs` 开发依赖，运行 `node scripts/ssr-check.mjs`）。
+
+## 项目结构
+
+```
+manifest.json                   扩展清单（入口 dist/index.js + dist/style.css）
+src/
+├── index.ts                   挂载悬浮气泡与酒馆扩展设置面板
+├── App.vue                    悬浮气泡 + 全屏面板
+├── host/                      宿主 API 适配（唯一接触窗口全局对象的地方）
+├── app/                       模板共享状态（外壳、布局、设置、上下文）
+├── shell/                     悬浮气泡、主面板（已改为单功能全屏面板）
+├── settings/ settings-page/   模板扩展设置界面
+├── i18n/                      中文文案
+└── features/novel-spice/
+    ├── module.ts              功能模块注册
+    ├── controller.ts          书架 / 阅读器 / 加料弹窗的状态与动作
+    ├── model.ts               分章、锚点、合并、导出、导入规范化
+    ├── prompt.ts              提示词组装与 AI 输出清洗
+    ├── storage.ts             扩展存储封装（索引 / 设置 / 备份）
+    ├── download.ts            文件下载与上传编码识别
+    └── components/            书架、阅读器、加料弹窗、设置弹窗等
+```
+
+## 已知限制
+
+- 只支持纯文本 TXT / MD；不解析 EPUB / PDF / DOCX。
+- 上传文件上限 50 MB，备份文件上限 100 MB。
+- 分章依赖标题启发式，非标准排版的文本可能需要手动确认章节结果；不接受单独修改章节标题。
+- 每次修改都会重写该本小说的整份 JSON，特别大的单本小说可能保存稍慢。
+- AI 生成依赖酒馆已配置的模型连接；生成期间请勿在酒馆里同时发送聊天消息。
+- 插件数据只在本机，不做云同步；跨设备请用「导出数据 / 导入数据」。
+- 界面仅中文（`zh-Hans`）。
+
+## 许可
+
+MIT（继承自 TauriTavern-Creator-Extension 模板）。

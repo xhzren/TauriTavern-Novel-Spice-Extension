@@ -1,0 +1,458 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue';
+import type { NovelSpiceFeatureController } from '../controller';
+
+const props = defineProps<{ controller: NovelSpiceFeatureController }>();
+
+const dialog = computed(() => props.controller.state.dialog!);
+const novelTitle = computed(() => props.controller.state.activeNovel?.title ?? '');
+const chapterTitle = computed(() => {
+    const active = props.controller.state.activeNovel;
+    const chapterId = dialog.value.target.chapterId;
+    return active?.chapters.find((entry) => entry.id === chapterId)?.title ?? '';
+});
+const isEditing = computed(() => Boolean(dialog.value.target.insertionId));
+const showDraftSection = computed(() => Boolean(dialog.value.draft || dialog.value.manual));
+const isDirty = computed(() => dialog.value.draft !== dialog.value.originalDraft);
+
+const closeConfirm = ref(false);
+const deleteConfirm = ref(false);
+
+const chips = [
+    '补充细节描写',
+    '增加人物心理活动',
+    '加入一段对话',
+    '丰富环境与氛围',
+    '补充动作细节',
+    '更克制一些',
+];
+
+function requestClose() {
+    if (dialog.value.isGenerating) {
+        return;
+    }
+    if (isDirty.value) {
+        closeConfirm.value = true;
+        return;
+    }
+    props.controller.closeDialog();
+}
+
+function discardAndClose() {
+    closeConfirm.value = false;
+    props.controller.closeDialog();
+}
+
+async function generateFresh() {
+    closeConfirm.value = false;
+    await props.controller.generate('fresh');
+}
+
+async function optimize() {
+    await props.controller.generate('optimize');
+}
+
+async function saveDraft() {
+    await props.controller.commitDraft();
+}
+
+async function removeInsertion() {
+    if (!isEditing.value) {
+        return;
+    }
+    if (!deleteConfirm.value) {
+        deleteConfirm.value = true;
+        return;
+    }
+    await props.controller.deleteDialogInsertion();
+}
+</script>
+
+<template>
+  <div class="ns-modal-backdrop" @click.self="requestClose">
+    <div class="ns-modal ns-enrich">
+      <header class="ns-modal-head">
+        <div class="ns-enrich-title">
+          <h3>{{ isEditing ? '编辑加料' : '在这里加料' }}</h3>
+          <p class="ns-modal-sub">《{{ novelTitle }}》 · {{ chapterTitle }}</p>
+        </div>
+        <button
+          class="ns-modal-close"
+          aria-label="关闭"
+          :disabled="dialog.isGenerating"
+          @click="requestClose"
+        >
+          ✕
+        </button>
+      </header>
+
+      <div class="ns-modal-body">
+        <section class="ns-location">
+          <div class="ns-location-row">
+            <span class="ns-label">插入位置</span>
+            <span class="ns-location-text">
+              第 {{ dialog.context.paragraphIndex }} 段附近 · 约全文 {{ dialog.context.percent }}%
+            </span>
+          </div>
+          <div v-if="dialog.target.selectedText" class="ns-selected-text">
+            <span class="ns-label">你选中的原文片段</span>
+            <p>{{ dialog.target.selectedText }}</p>
+          </div>
+          <details class="ns-context-details">
+            <summary>查看插入点上下文</summary>
+            <div class="ns-context-grid">
+              <div>
+                <span class="ns-label">前文</span>
+                <pre class="ns-context-text">{{ dialog.context.before || '（无）' }}</pre>
+              </div>
+              <div>
+                <span class="ns-label">后文</span>
+                <pre class="ns-context-text">{{ dialog.context.after || '（无）' }}</pre>
+              </div>
+            </div>
+          </details>
+        </section>
+
+        <section>
+          <label class="ns-label" for="ns-instruction">加料要求</label>
+          <textarea
+            id="ns-instruction"
+            v-model="dialog.instruction"
+            class="ns-textarea"
+            rows="3"
+            placeholder="例如：在这里加入一段女主发现信件后的心理活动，语气克制，带一点不安。"
+            :disabled="dialog.isGenerating"
+          ></textarea>
+          <div class="ns-chips">
+            <button
+              v-for="chip in chips"
+              :key="chip"
+              class="ns-chip"
+              :disabled="dialog.isGenerating"
+              @click="controller.appendInstruction(chip)"
+            >
+              {{ chip }}
+            </button>
+          </div>
+          <p v-if="isEditing" class="ns-hint-line">
+            可以不填要求，直接让 AI 优化现有内容；也可以先写要求再点「重新生成」。
+          </p>
+        </section>
+
+        <section v-if="!showDraftSection" class="ns-generate-block">
+          <button
+            class="ns-btn ns-btn--primary ns-btn--wide"
+            :disabled="dialog.isGenerating"
+            @click="generateFresh"
+          >
+            {{ dialog.isGenerating ? 'AI 正在写…' : '调用酒馆 AI 生成加料' }}
+          </button>
+          <button
+            class="ns-manual-link"
+            :disabled="dialog.isGenerating"
+            @click="controller.startManualDraft()"
+          >
+            不调用 AI，直接手动填写
+          </button>
+        </section>
+
+        <section v-else class="ns-draft-section">
+          <div class="ns-draft-head">
+            <label class="ns-label" for="ns-draft">加料内容（可以直接手动修改）</label>
+            <span v-if="dialog.rounds > 0" class="ns-rounds">已完成 {{ dialog.rounds }} 轮 AI</span>
+          </div>
+          <textarea
+            id="ns-draft"
+            v-model="dialog.draft"
+            class="ns-textarea ns-draft-textarea"
+            rows="8"
+            placeholder="直接在这里写要插入的正文…"
+            :disabled="dialog.isGenerating"
+          ></textarea>
+
+          <div class="ns-feedback">
+            <label class="ns-label" for="ns-feedback">优化方向（可选）</label>
+            <textarea
+              id="ns-feedback"
+              v-model="dialog.feedback"
+              class="ns-textarea"
+              rows="2"
+              placeholder="例如：再克制一点，少用形容词；或：把对话写得更口语化"
+              :disabled="dialog.isGenerating"
+            ></textarea>
+          </div>
+
+          <div class="ns-draft-actions">
+            <button
+              class="ns-btn ns-btn--primary"
+              :disabled="dialog.isGenerating || !dialog.draft.trim()"
+              @click="optimize"
+            >
+              {{ dialog.isGenerating ? 'AI 优化中…' : '让 AI 继续优化' }}
+            </button>
+            <button class="ns-btn" :disabled="dialog.isGenerating" @click="generateFresh">
+              重新生成
+            </button>
+            <button
+              class="ns-btn"
+              :disabled="dialog.isGenerating || dialog.draftHistory.length === 0"
+              @click="controller.undoDraft()"
+            >
+              撤销上一步
+            </button>
+          </div>
+          <p v-if="dialog.isGenerating" class="ns-generating-hint">
+            酒馆正在用当前模型生成，请稍候…
+          </p>
+        </section>
+
+        <p v-if="dialog.error" class="ns-error">{{ dialog.error }}</p>
+      </div>
+
+      <footer class="ns-modal-foot">
+        <button
+          v-if="isEditing"
+          class="ns-btn ns-btn--danger"
+          :disabled="dialog.isGenerating"
+          @click="removeInsertion"
+        >
+          {{ deleteConfirm ? '再点一次确认删除' : '删除这条加料' }}
+        </button>
+        <span class="ns-spacer"></span>
+        <button class="ns-btn" :disabled="dialog.isGenerating" @click="requestClose">取消</button>
+        <button
+          class="ns-btn ns-btn--primary"
+          :disabled="dialog.isGenerating || !dialog.draft.trim()"
+          @click="saveDraft"
+        >
+          {{ isEditing ? '保存修改' : '插入到这里' }}
+        </button>
+      </footer>
+
+      <div v-if="closeConfirm" class="ns-subconfirm">
+        <div class="ns-subconfirm-card">
+          <h4>放弃未保存的内容？</h4>
+          <p>当前加料内容还没有{{ isEditing ? '保存' : '插入' }}，关闭后会丢失。</p>
+          <div class="ns-subconfirm-actions">
+            <button class="ns-btn" @click="closeConfirm = false">继续编辑</button>
+            <button class="ns-btn ns-btn--danger-solid" @click="discardAndClose">丢弃并关闭</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.ns-enrich {
+  width: min(100%, 640px);
+  position: relative;
+}
+
+.ns-enrich-title {
+  min-width: 0;
+}
+
+.ns-enrich-title h3,
+.ns-enrich-title .ns-modal-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ns-location {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--ttce-chip-bg);
+}
+
+.ns-location-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ns-location-row .ns-label {
+  margin-bottom: 0;
+}
+
+.ns-location-text {
+  font-size: 13px;
+  color: var(--ttce-text);
+}
+
+.ns-selected-text p {
+  margin: 4px 0 0;
+  padding: 8px 10px;
+  border-left: 3px solid var(--ttce-primary-bg);
+  border-radius: 6px;
+  background: var(--ttce-bg-2);
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ttce-text);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 120px;
+  overflow-y: auto;
+}
+
+.ns-context-details summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--ttce-text-muted);
+  padding: 2px 0;
+}
+
+.ns-context-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+@media (max-width: 560px) {
+  .ns-context-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.ns-context-text {
+  margin: 4px 0 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--ttce-border);
+  background: var(--ttce-bg-1);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--ttce-text-muted);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 150px;
+  overflow-y: auto;
+}
+
+.ns-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.ns-hint-line {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ttce-text-muted);
+}
+
+.ns-generate-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 2px;
+}
+
+.ns-manual-link {
+  align-self: center;
+  padding: 8px 10px;
+  border: none;
+  background: transparent;
+  color: var(--ttce-text-muted);
+  font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.ns-draft-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ns-draft-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ns-draft-head .ns-label {
+  margin-bottom: 0;
+}
+
+.ns-rounds {
+  font-size: 11px;
+  color: var(--ttce-text-muted);
+}
+
+.ns-draft-textarea {
+  min-height: 150px;
+  line-height: 1.75;
+}
+
+.ns-feedback {
+  margin-top: 2px;
+}
+
+.ns-draft-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ns-generating-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ttce-text-muted);
+  animation: ns-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes ns-pulse {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
+
+.ns-subconfirm {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: var(--ttce-backdrop);
+}
+
+.ns-subconfirm-card {
+  width: min(100%, 340px);
+  padding: 16px;
+  border-radius: 14px;
+  border: 1px solid var(--ttce-border-strong);
+  background: var(--ttce-bg-2);
+  box-shadow: var(--ttce-shadow-dialog);
+}
+
+.ns-subconfirm-card h4 {
+  margin: 0 0 6px;
+  font-size: 15px;
+}
+
+.ns-subconfirm-card p {
+  margin: 0 0 12px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ttce-text-muted);
+}
+
+.ns-subconfirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+</style>

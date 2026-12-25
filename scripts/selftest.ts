@@ -1,0 +1,141 @@
+import assert from 'node:assert/strict';
+import {
+    buildDisplayBlocks,
+    buildNovelExportText,
+    computeMergedOffset,
+    createNovelFromText,
+    extractInsertionContext,
+    getMergedChapterText,
+    normalizeNovel,
+    parseNovelText,
+    type NovelChapter,
+} from '../src/features/novel-spice/model.ts';
+import { buildEnrichmentPrompt, cleanAiOutput } from '../src/features/novel-spice/prompt.ts';
+
+// 1. 章节解析
+const parsed = parseNovelText(
+    '《测试小说》\n\n第一章 开端\n这是第一章的正文。\n\n第二章 发展\n这是第二章的正文。\n\n番外 一\n番外的内容。\n',
+    '测试小说.txt',
+);
+assert.equal(parsed.chapters.length, 3);
+assert.equal(parsed.chapters[0].title, '第一章 开端');
+assert.equal(parsed.chapters[0].text, '这是第一章的正文。');
+assert.equal(parsed.chapters[2].title, '番外 一');
+assert.equal(parsed.title, '测试小说');
+
+// Markdown 标题
+const mdParsed = parseNovelText('# 我的小说\n\n## 第一章 开端\n正文一。\n\n## 第二章 发展\n正文二。', '小说.md');
+assert.equal(mdParsed.title, '我的小说');
+assert.equal(mdParsed.chapters.length, 2);
+assert.equal(mdParsed.chapters[0].title, '第一章 开端');
+assert.equal(mdParsed.chapters[1].text, '正文二。');
+
+// 2. 无标题按 6000 字切分
+const noTitleText = Array.from({ length: 1300 }, (_, index) => `第${index}段内容用于测试分段。`).join('\n');
+const noTitle = parseNovelText(noTitleText, '无标题.txt');
+assert.ok(noTitle.chapters.length >= 2, `expected >=2 chunks, got ${noTitle.chapters.length}`);
+assert.ok(noTitle.chapters.every((chapter) => chapter.title.startsWith('第 ') && chapter.title.endsWith(' 部分')));
+
+// 3. 超长章节切分
+const longBody = '长'.repeat(70000);
+const longParsed = parseNovelText(`第一章 长章节\n${longBody}`, '长.txt');
+assert.equal(longParsed.chapters.length, 3);
+assert.ok(longParsed.chapters[1].title.endsWith('（2/3）'));
+
+// 4. 加料合并、偏移计算
+const chapter: NovelChapter = {
+    id: 'ch-1',
+    title: '第一章',
+    text: '他走进房间。\n桌上有一封信。',
+    insertions: [
+        { id: 'ins-a', anchor: 6, order: 1, content: '【B】', createdAt: 1, updatedAt: 1 },
+        { id: 'ins-b', anchor: 6, order: 0, content: '【A】', createdAt: 2, updatedAt: 2 },
+        { id: 'ins-c', anchor: 0, order: 0, content: '【头】', createdAt: 3, updatedAt: 3 },
+    ],
+};
+const merged = getMergedChapterText(chapter);
+assert.equal(merged, '【头】他走进房间。【A】【B】\n桌上有一封信。');
+assert.equal(computeMergedOffset(chapter, 6, 2), 6 + 3 + 3 + 3);
+assert.equal(computeMergedOffset(chapter, 6, 2, 'ins-a'), 6 + 3 + 3);
+
+const ctx = extractInsertionContext(chapter, 6, 2, { beforeChars: 4, afterChars: 4 });
+assert.equal(ctx.mergedOffset, 15);
+assert.equal(ctx.before, '】【B】');
+assert.equal(ctx.after, '\n桌上有');
+
+// 5. 展示块与锚点
+const blocks = buildDisplayBlocks(chapter);
+const kinds = blocks.map((block) => block.kind);
+assert.deepEqual(kinds.slice(0, 5), ['insert', 'text', 'insert', 'insert', 'text']);
+const firstText = blocks.find((block) => block.kind === 'text' && block.text.startsWith('他走进'));
+assert.ok(firstText && firstText.kind === 'text' && firstText.anchorAfter === 6 && firstText.origStart === 0);
+const secondText = blocks.find((block) => block.kind === 'text' && block.text.startsWith('桌上'));
+assert.ok(secondText && secondText.kind === 'text' && secondText.origStart === 7);
+
+// 6. 导入规范化
+const normalized = normalizeNovel({
+    id: 'bad id!',
+    title: '导入的书',
+    chapters: [
+        {
+            id: 'ch-x',
+            title: '第一章',
+            text: 'abc',
+            insertions: [
+                { id: 'ins-1', anchor: 999, order: 2, content: 'ok' },
+                { id: 'ins-2', anchor: -5, order: 1, content: '   ' },
+            ],
+        },
+    ],
+});
+assert.ok(normalized);
+assert.equal(normalized.chapters[0].insertions.length, 1);
+assert.equal(normalized.chapters[0].insertions[0].anchor, 3);
+assert.equal(normalizeNovel({ nonsense: true }), null);
+
+// 7. 导出
+const novel = createNovelFromText('第一章 开始\n他推开门。', '门.txt');
+novel.chapters[0].insertions.push({
+    id: 'ins-1',
+    anchor: 5,
+    order: 0,
+    content: '门后一片漆黑。',
+    createdAt: 1,
+    updatedAt: 1,
+});
+const exported = buildNovelExportText(novel, { markInsertions: false });
+assert.ok(exported.includes('他推开门。门后一片漆黑。'));
+assert.ok(exported.startsWith('《门》'));
+const marked = buildNovelExportText(novel, { markInsertions: true });
+assert.ok(marked.includes('【加料开始】'));
+assert.ok(marked.includes('【加料结束】'));
+
+// 8. 提示词与清洗
+const prompt = buildEnrichmentPrompt({
+    novel,
+    chapter: novel.chapters[0],
+    anchor: 5,
+    order: 1,
+    instruction: '加一段心理描写',
+    draft: '旧草稿',
+    feedback: '更克制',
+    selectedText: '门',
+    contextBefore: 200,
+    contextAfter: 200,
+    systemPrompt: undefined,
+});
+assert.ok(prompt.prompt.includes('【加料要求】\n加一段心理描写'));
+assert.ok(prompt.prompt.includes('【当前草稿（在此基础上修改）】\n旧草稿'));
+assert.ok(prompt.prompt.includes('【本轮优化方向】\n更克制'));
+assert.ok(prompt.prompt.includes('【作者关注的原文片段】\n门'));
+assert.ok(prompt.prompt.includes('【插入位置】'));
+assert.equal(cleanAiOutput('<think>想想</think>\n```text\n加料内容：正文\n```'), '正文');
+assert.equal(cleanAiOutput('正常输出'), '正常输出');
+
+console.log('selftest ok:', {
+    parsedChapters: parsed.chapters.length,
+    unheadedChunks: noTitle.chapters.length,
+    longChapter: longParsed.chapters.length,
+    mergedOffset: ctx.mergedOffset,
+    blocks: blocks.length,
+});
