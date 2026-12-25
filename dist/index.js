@@ -6881,8 +6881,8 @@ var hu = { class: "ns-shelf" }, gu = { class: "ns-shelf-header" }, _u = { class:
 			].filter((e) => !!e);
 		}
 		function x(e) {
-			let t = e.offsetHeight - e.clientHeight;
-			e.style.height = "auto", e.style.height = `${e.scrollHeight + t}px`;
+			let t = e.scrollTop, n = e.offsetHeight - e.clientHeight;
+			e.style.height = "auto", e.style.height = `${e.scrollHeight + n}px`, e.scrollTop = t;
 		}
 		function S() {
 			for (let e of b()) x(e);
@@ -7098,7 +7098,7 @@ var hu = { class: "ns-shelf" }, gu = { class: "ns-shelf-header" }, _u = { class:
 			])])) : X("", !0)
 		])]));
 	}
-}), [["__scopeId", "data-v-9729564f"]]), yp = { class: "ns-modal ns-settings" }, bp = { class: "ns-modal-head" }, xp = { class: "ns-modal-body" }, Sp = { class: "ns-field-grid" }, Cp = { class: "ns-field" }, wp = { class: "ns-field" }, Tp = { class: "ns-field" }, Ep = { class: "ns-field" }, Dp = { class: "ns-check-row" }, Op = { class: "ns-settings-section" }, kp = { class: "ns-field-grid" }, Ap = { class: "ns-field" }, jp = { class: "ns-field" }, Mp = { class: "ns-field" }, Np = { class: "ns-check-row" }, Pp = { class: "ns-modal-foot" }, Fp = ["disabled"], Ip = ["disabled"], Lp = ["disabled"], Rp = /* @__PURE__ */ Gs(/* @__PURE__ */ cr({
+}), [["__scopeId", "data-v-9563ed93"]]), yp = { class: "ns-modal ns-settings" }, bp = { class: "ns-modal-head" }, xp = { class: "ns-modal-body" }, Sp = { class: "ns-field-grid" }, Cp = { class: "ns-field" }, wp = { class: "ns-field" }, Tp = { class: "ns-field" }, Ep = { class: "ns-field" }, Dp = { class: "ns-check-row" }, Op = { class: "ns-settings-section" }, kp = { class: "ns-field-grid" }, Ap = { class: "ns-field" }, jp = { class: "ns-field" }, Mp = { class: "ns-field" }, Np = { class: "ns-check-row" }, Pp = { class: "ns-modal-foot" }, Fp = ["disabled"], Ip = ["disabled"], Lp = ["disabled"], Rp = /* @__PURE__ */ Gs(/* @__PURE__ */ cr({
 	__name: "SettingsDialog",
 	props: { controller: {} },
 	setup(e) {

@@ -50,9 +50,11 @@ function getTextareas(): HTMLTextAreaElement[] {
 }
 
 function resizeTextarea(element: HTMLTextAreaElement) {
+    const previousScrollTop = element.scrollTop;
     const borderHeight = element.offsetHeight - element.clientHeight;
     element.style.height = 'auto';
     element.style.height = `${element.scrollHeight + borderHeight}px`;
+    element.scrollTop = previousScrollTop;
 }
 
 function resizeTextareas() {
@@ -384,7 +386,13 @@ async function removeInsertion() {
 
 .ns-enrich .ns-textarea--grow {
   resize: none;
-  overflow-y: hidden;
+  max-height: min(30vh, 320px);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.ns-enrich .ns-draft-textarea {
+  max-height: min(42vh, 420px);
 }
 
 .ns-enrich-title {
