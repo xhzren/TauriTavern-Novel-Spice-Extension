@@ -262,6 +262,9 @@ for (const [name, controller] of Object.entries(states)) {
             if (!html.includes('＋加料')) throw new Error('missing inline plus button');
             if (!html.includes('门轴发出轻微的响声。')) throw new Error('missing insertion content');
             if (html.includes('隐藏摘要-不应出现在界面')) throw new Error('hidden summary leaked into reader UI');
+            if (!html.includes('ns-topbar') || !html.includes('ns-aa-btn')) throw new Error('missing reader topbar controls');
+            if (!html.includes('ns-reading-progress')) throw new Error('missing reading progress');
+            if (!html.includes('--ns-font-size:21px')) throw new Error('missing reader typography style variables');
         }
         if (name === 'dialogDraft' && !html.includes('保存修改')) throw new Error('missing save label');
         if (name === 'dialogDraft' && (html.includes('隐藏摘要-不应出现在界面') || html.includes('旧摘要'))) {

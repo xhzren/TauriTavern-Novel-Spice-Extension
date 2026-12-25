@@ -8,17 +8,25 @@ const activeFeature = computed(() => registry.getActiveFeatures()[0] ?? null);
 const panelTitle = computed(() => (
     activeFeature.value ? i18n.t(activeFeature.value.titleKey) : i18n.t('novelSpice.title')
 ));
+const isReaderMode = computed(() => {
+    const feature = activeFeature.value;
+    if (!feature || feature.id !== 'novel-spice') {
+        return false;
+    }
+    const state = (feature.controller as { state?: { view?: string } }).state;
+    return state?.view === 'reader';
+});
 </script>
 
 <template>
   <div class="main-panel-backdrop" @click="shell.closePanel()">
     <div class="main-panel-window" @click.stop>
-      <header class="main-panel-header">
+      <header v-if="!isReaderMode" class="main-panel-header">
         <h2 class="main-panel-title">{{ panelTitle }}</h2>
         <button class="main-panel-close" aria-label="关闭" @click="shell.closePanel()">✕</button>
       </header>
 
-      <div class="main-panel-body">
+      <div class="main-panel-body" :class="{ 'main-panel-body--reader': isReaderMode }">
         <component
           :is="activeFeature.component"
           v-if="activeFeature"
